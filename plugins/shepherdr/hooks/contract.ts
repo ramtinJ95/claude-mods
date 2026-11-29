@@ -36,7 +36,7 @@ const REQUIRED: Record<Action, readonly string[]> = {
 export const TOOL_SPEC = {
   name: TOOL_NAME,
   description:
-    'Spawn, delegate to and monitor Pi and Claude Code agents running in Herdr Core terminals. assign gives an agent a task and reports its result; send only delivers input and starts no watch. Call with {} first for profiles and rules.',
+    'Spawn, delegate to and monitor Pi, Claude Code and Antigravity agents running in Herdr Core terminals. assign gives an agent a task and reports its result; send only delivers input and starts no watch. Call with {} first for profiles and rules.',
   isDeferred: false,
   inputSchema: {
     type: 'object',
@@ -145,8 +145,8 @@ export function orchestrationGuidance(enabled: boolean, general: boolean): strin
 
 export type ProfileSummary = {
   name: string
-  /** Present for Claude Code profiles; Pi otherwise. */
-  agent?: 'claude'
+  /** Present for Claude Code and Antigravity profiles; Pi otherwise. */
+  agent?: 'claude' | 'antigravity'
   description: string
   model: string
   thinking?: string

@@ -1,0 +1,13 @@
+{
+	"description": "General implementation",
+	"model": "gemini-4-neon-high",
+	"other_models": [
+		"gemini-4-neon-xhigh",
+		"gemini-4-carbon-high",
+		"gemini-3.8-flash-high"
+	],
+	"mode": "auto",
+	"prompt": "prompt.md",
+	"accepts": [],
+	"agy_args": []
+}
