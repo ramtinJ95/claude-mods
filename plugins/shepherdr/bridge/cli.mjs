@@ -94,7 +94,7 @@ async function deliver(target, message, kind) {
 /** Worker-side operations; they never touch the controller's terminal. */
 const MACHINE_OPS = {
 	async "machine.list"({ status }) {
-		// Only Pi and Claude Code workers report what a worker needs.
+		// Only Pi, Claude Code and Antigravity workers report what a worker needs.
 		return (await localAgents())
 			.filter((agent) => agent.agent && agent.terminal_id !== ownTerminal())
 			.filter((agent) => !status || agent.agent_status === status)
@@ -121,12 +121,20 @@ const MACHINE_OPS = {
 	 */
 	async "machine.started"({ address, kind, cwd, message, messageKind = "task", session }) {
 		const agent = await awaitWorker(address, kind, cwd);
-		const saved = workerOfKind(kind).savedSession(agent);
+		const worker = workerOfKind(kind);
+		let saved = worker.savedSession(agent);
 		if (session !== undefined && saved !== session)
 			throw new Error(
 				"the reopened worker did not open its saved session; open that session yourself before retrying",
 			);
-		return { ...(await deliver(agent.terminal_id, message, messageKind)), saved };
+		const delivered = await deliver(agent.terminal_id, message, messageKind);
+		if (saved === undefined && worker.awaitSession) {
+			const bound = await worker.awaitSession(agent);
+			saved = worker.savedSession(bound);
+			const path = worker.sessionPath(bound);
+			if (delivered.record && path) delivered.record.sessionPath = path;
+		}
+		return { ...delivered, saved };
 	},
 	/**
 	 * Where a spawned worker (`terminalId`, `launch`) is now: `live` names the
