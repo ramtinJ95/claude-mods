@@ -1,8 +1,8 @@
 // Agent profiles. Pi profiles: Pi Shepherdr's installed ones are authoritative
 // when present so both controllers launch the same agent types; otherwise this
-// mod's bundled copies are used read-only. Claude Code and Antigravity
-// profiles live apart so Pi Shepherdr never reads their fields: each uses the
-// user's directory when present, otherwise its bundled set.
+// mod's bundled copies are used read-only. Claude Code profiles live apart, so
+// Pi Shepherdr never reads their fields: the user's directory when present,
+// otherwise the bundled ones.
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -14,7 +14,6 @@ const SHARED_FIELDS = ["accepts", "blocking", "description", "model", "prepare",
 const FIELDS = {
 	pi: new Set([...SHARED_FIELDS, "pi_args", "share_context", "thinking"]),
 	claude: new Set([...SHARED_FIELDS, "claude_args", "effort", "other_models", "permission_mode"]),
-	antigravity: new Set([...SHARED_FIELDS, "agy_args", "effort", "mode", "other_models"]),
 };
 
 async function isDirectory(path) {
@@ -36,12 +35,11 @@ const bundled = (directory) => fileURLToPath(new URL(`../${directory}`, import.m
 /** Each agent kind's profile directory and where it came from. */
 async function profilesSources() {
 	const pi = join(piAgentDir(), "shepherdr", "profiles");
-	const configRoot = join(
+	const claude = join(
 		process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
 		"claude-shepherdr",
+		"profiles",
 	);
-	const claude = join(configRoot, "profiles");
-	const antigravity = join(configRoot, "agy-profiles");
 	return [
 		(await isDirectory(pi))
 			? { agent: "pi", directory: pi, source: "pi-shepherdr" }
@@ -49,9 +47,6 @@ async function profilesSources() {
 		(await isDirectory(claude))
 			? { agent: "claude", directory: claude, source: claude }
 			: { agent: "claude", directory: bundled("claude-profiles"), source: "bundled" },
-		(await isDirectory(antigravity))
-			? { agent: "antigravity", directory: antigravity, source: antigravity }
-			: { agent: "antigravity", directory: bundled("agy-profiles"), source: "bundled" },
 	];
 }
 
@@ -98,16 +93,6 @@ async function readProfile(name, directory, agent) {
 			thinking: text(parsed.thinking, `${name}.thinking`, true),
 			piArgs: strings(parsed.pi_args, `${name}.pi_args`),
 		};
-	if (agent === "antigravity") {
-		const effort = text(parsed.effort, `${name}.effort`);
-		return {
-			...common,
-			...(effort ? { effort } : {}),
-			mode: text(parsed.mode, `${name}.mode`, true),
-			otherModels: strings(parsed.other_models, `${name}.other_models`),
-			agyArgs: strings(parsed.agy_args, `${name}.agy_args`),
-		};
-	}
 	return {
 		...common,
 		effort: text(parsed.effort, `${name}.effort`, true),
@@ -134,7 +119,7 @@ export async function loadProfile(name) {
 		throw new Error(`unknown agent_type ${name}; call help for available profiles`);
 	if (matches.length > 1)
 		throw new Error(
-			`agent_type ${name} is defined in multiple profile sets (${matches.map(({ agent }) => agent).join(", ")}); rename one`,
+			`agent_type ${name} is both a Pi and a Claude Code profile; rename one`,
 		);
 	const [{ directory, agent }] = matches;
 	return readProfile(name, join(directory, name), agent);
@@ -165,14 +150,12 @@ export async function listProfiles() {
 			const profile = await readProfile(name, join(source.directory, name), source.agent);
 			profiles.push({
 				name: profile.name,
-				...(profile.agent !== "pi" ? { agent: profile.agent } : {}),
+				...(profile.agent === "claude" ? { agent: "claude" } : {}),
 				description: profile.description,
 				model: profile.model,
 				...(profile.agent === "pi"
 					? { thinking: profile.thinking }
-					: profile.effort
-						? { effort: profile.effort }
-						: {}),
+					: { effort: profile.effort }),
 				...(profile.otherModels?.length ? { other_models: profile.otherModels } : {}),
 				...(profile.accepts.length ? { accepts: profile.accepts } : {}),
 				...(profile.blocking === undefined ? {} : { blocking: profile.blocking }),
@@ -222,20 +205,15 @@ async function workerSettings(name, claudeArgs) {
 }
 
 /** Arguments that open an existing session, which spawn would not own. */
-const EXISTING_SESSION = /^(?:--(?:session(?:-id)?|conversation|continue|resume|no-session|fork(?:-session)?)(?:=|$)|-[cr]$)/;
+const EXISTING_SESSION = /^(?:--(?:session(?:-id)?|continue|resume|no-session|fork(?:-session)?)(?:=|$)|-[cr]$)/;
 
 /** Whether the profile's own arguments start a fresh session, one a spawn owns and can reopen. */
 export function startsFreshSession(profile) {
-	const own =
-		profile.agent === "claude"
-			? profile.claudeArgs
-			: profile.agent === "antigravity"
-				? profile.agyArgs
-				: profile.piArgs;
+	const own = profile.agent === "claude" ? profile.claudeArgs : profile.piArgs;
 	return !own.some((arg) => EXISTING_SESSION.test(arg));
 }
 
-/** The worker's launch arguments. Pi and Antigravity prompts travel with the first task (`initialProfile`). */
+/** The worker's launch arguments. A Pi profile's prompt travels with the first task instead (`initialProfile`). */
 export async function profileArgs(profile) {
 	if (profile.agent === "claude")
 		return [
@@ -252,21 +230,12 @@ export async function profileArgs(profile) {
 				: []),
 			...(await workerSettings(profile.name, profile.claudeArgs)),
 		];
-	if (profile.agent === "antigravity")
-		return [
-			"--model",
-			profile.model,
-			...(profile.effort ? ["--effort", profile.effort] : []),
-			"--mode",
-			profile.mode,
-			...profile.agyArgs,
-		];
 	return ["--model", profile.model, "--thinking", profile.thinking, ...profile.piArgs];
 }
 
 /**
- * A Pi or Antigravity profile's prompt, which briefs the first task only, so
- * the worker can take other work later.
+ * A Pi profile's prompt, which briefs the first task only, as pi-shepherdr
+ * does, so the worker can take other work later.
  */
 export async function initialProfile(profile) {
 	return profile.agent === "claude" || !profile.promptPath
