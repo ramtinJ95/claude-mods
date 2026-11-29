@@ -8,8 +8,6 @@
 // unless the worker is idle), answer(agent, askId, answers) -> { status?,
 // session? }, answerStatus(agent, askId, answers) and optional
 // awaitStartup(agent), which a launch awaits before delivering anything.
-// Optional awaitSession(agent) runs after a spawn's first delivery when the
-// worker only creates a session once it receives a prompt.
 // Optional startupFailure(screen) -> message? explains a terminal where a
 // launch failed.
 // view().ask is { toolCallId, delivery?: "steer", prompts: [{ title, body?,
@@ -18,14 +16,12 @@
 // whatever question tool the worker uses. A `session` route ({ sessionId,
 // text }) from deliver or answer is sent by the hooks side, which alone can
 // reach a Claude Code session; its answer status is read afterwards.
-import * as antigravity from "./antigravity.mjs";
 import * as claude from "./claude.mjs";
 import * as pi from "./pi.mjs";
 
 const ADAPTERS = new Map([
 	[pi.kind, pi],
 	[claude.kind, claude],
-	[antigravity.kind, antigravity],
 ]);
 
 export const WORKER_KINDS = [...ADAPTERS.keys()];
