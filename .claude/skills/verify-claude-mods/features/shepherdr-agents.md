@@ -1,14 +1,15 @@
 # Shepherdr agents
 
-shepherdr lets the agent spawn, delegate to and watch Pi and Claude Code workers in Herdr Core terminals through one `agents` tool, pushes their results back into the session without polling, and gives the user `/shepherdr` for status and orchestration mode.
+shepherdr lets the agent spawn, delegate to and watch Pi, Claude Code and Antigravity (`agy`) workers in Herdr Core terminals through one `agents` tool, pushes their results back into the session without polling, and gives the user `/shepherdr` for status and orchestration mode.
 
 ## Sub-features
 
 - `agents-help` returns profiles, request shapes and rules when `agents` is called with `{}`.
 - `agents-list` lists agents on this machine, marking watched ones.
 - `agents-spawn-claude` spawns a Claude Code worker from a bundled `claude-*` profile in a new tab (`delivery: "session"`); the call returns at once and the result arrives later as an `agent_report`.
+- `agents-spawn-antigravity` spawns an Antigravity worker from a bundled `agy-*` profile (`delivery: "terminal"`); requires the bundled `agy-plugin` installed via `agy plugin install plugins/shepherdr/agy-plugin` and a workspace trusted by Antigravity.
 - `agents-blocking` spawns or assigns with `blocking: true` and gets the worker's report as the call's result.
-- `agents-answer` answers a worker's question; the call returns once the worker took it and the resumed work reports later.
+- `agents-answer` answers a worker's question (Pi Ask, Claude Code `AskUserQuestion`, or Antigravity `ask_question`); the call returns once the worker took it and the resumed work reports later.
 - `agents-quit` closes a worker with the `/quit` message, without a `closed` report.
 - `agents-resume` reopens a closed worker the session spawned when it is sent or assigned to (`resumed: true`, new target).
 - `shepherdr-close-idle` closes the session's idle spawned workers with `/shepherdr close-idle` and names the ones left open.
@@ -27,7 +28,7 @@ Preconditions:
 
 - `RUN=$($V launch shepherdr)` and `$V doctor "$RUN"` pass. The instance runs in a Core terminal, in this session's Herdr space when it has one, so workers it spawns with `new_tab` open tabs there.
 - Node.js 22.18 or newer on `PATH` (`node --version`).
-- Pi journeys additionally need `pi` with pi-shepherdr installed; the Claude worker journeys below do not.
+- Pi journeys additionally need `pi` with pi-shepherdr installed; Antigravity journeys need `agy` with `agy plugin install plugins/shepherdr/agy-plugin` and a `cwd` trusted by Antigravity (`~/.gemini/antigravity-cli/settings.json`); the Claude worker journeys below do not.
 
 - **Status, empty.** Run `$V type "$RUN" /shepherdr`, `$V wait "$RUN" "Orchestration:"`, `$V snap "$RUN" shepherdr-status-01`. The row reads `Shepherdr watches no agents.`, lists saved machines (if any) and `Orchestration: off`.
 - **Help.** Run `$V prompt "$RUN" "Call the agents tool with {} and list the profile names it returns, comma separated."`. The reply includes `claude-general`, `claude-explorer` and `claude-reviewer` (or your own profiles from `$XDG_CONFIG_HOME/claude-shepherdr/profiles`).

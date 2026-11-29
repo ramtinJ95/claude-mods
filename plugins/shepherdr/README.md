@@ -1,6 +1,6 @@
 # shepherdr
 
-Spawn, delegate to and monitor Pi and Claude Code agents running in [Herdr](https://herdr.dev) Core terminals from Claude Code: Pi agents on this machine or on the machines added to its Core, Claude Code agents on this machine. It is the Claude Code controller for [pi-shepherdr](https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/main/packages/pi-shepherdr): results of background work arrive in the session on their own, so the agent never polls.
+Spawn, delegate to and monitor Pi, Claude Code and Antigravity (`agy`) agents running in [Herdr](https://herdr.dev) Core terminals from Claude Code: Pi and Antigravity agents on this machine or on the machines added to its Core, Claude Code agents on this machine. It is the Claude Code controller for [pi-shepherdr](https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/main/packages/pi-shepherdr): results of background work arrive in the session on their own, so the agent never polls.
 
 Ported from [pi-shepherdr](https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/main/packages/pi-shepherdr) by [howaboua](https://github.com/IgorWarzocha) in [howaboua-pi-stuff](https://github.com/IgorWarzocha/howaboua-pi-stuff); its bridge and profiles started as copies of that package.
 
@@ -25,10 +25,10 @@ One tool, `agents`. Called with `{}` it returns the available profiles, request 
 | Action | Result |
 | --- | --- |
 | `list` | Agents on this machine and every enabled remote machine, or on one `machine`, optionally filtered by `query` or `status`; watched ones are marked and unreachable machines listed |
-| `spawn` | Start a profiled Pi or Claude Code worker in a new Core terminal and give it a task: a new tab beside this session, in another `workspace` (a Herdr space ID from `list`), a `new_workspace`, or a background `terminal` |
-| `assign` | Give an existing Pi or Claude Code agent a task whose result is needed; a closed worker this session spawned is reopened first |
+| `spawn` | Start a profiled Pi, Claude Code or Antigravity worker in a new Core terminal and give it a task: a new tab beside this session, in another `workspace` (a Herdr space ID from `list`), a `new_workspace`, or a background `terminal` |
+| `assign` | Give an existing Pi, Claude Code or Antigravity agent a task whose result is needed; a closed worker this session spawned is reopened first |
 | `send` | Deliver input that needs no report of its own, such as a correction mid-task or a slash command; it starts no watch, so only an existing watch reports what follows. It reopens a closed spawned worker too |
-| `answer` | Answer a worker's question (Pi Ask or Claude Code's `AskUserQuestion`) by its `ask_id`; returns once the worker took the answer |
+| `answer` | Answer a worker's question (Pi Ask, Claude Code's `AskUserQuestion`, or Antigravity's `ask_question`) by its `ask_id`; returns once the worker took the answer |
 | `read` | The worker's latest reply, or its `visible` or `recent` terminal output |
 | `watch` / `unwatch` | Start or stop reporting an agent's work |
 | `{commands: true, target}` | The slash commands that worker accepts, without running any |
@@ -37,7 +37,7 @@ One tool, `agents`. Called with `{}` it returns the available profiles, request 
 
 Spawned workers are children of this session's terminal, so the Herdr window shows them beneath it, but they keep running when this Claude Code exits; close them with `/quit` or `/shepherdr close-idle`.
 
-A worker this session spawned stays its own after it closes. `send` or `assign` to it, by its name or any terminal address it had, reopens its saved session in a new terminal before delivering, and the result says `resumed: true` with the new target. A Pi worker comes back with the model, thinking level and name its session saved; a Claude Code worker with its profile's arguments. `/quit` never reopens a worker. A worker whose profile opened an existing session (`--session`, `--resume`, `--continue` and the like) is not kept this way, and a name belongs to the newest worker that had it.
+A worker this session spawned stays its own after it closes. `send` or `assign` to it, by its name or any terminal address it had, reopens its saved session in a new terminal before delivering, and the result says `resumed: true` with the new target. A Pi worker comes back with the model, thinking level and name its session saved; Claude Code and Antigravity workers reopen with their profile's arguments. `/quit` never reopens a worker. A worker whose profile opened an existing session (`--session`, `--conversation`, `--resume`, `--continue` and the like) is not kept this way, and a name belongs to the newest worker that had it.
 
 A worker's Pi Ask question is reported with its `ask_id` and Ask's own question text (prompts, for an older Ask). A blocking question stops the worker; a background one (asked while it continues) is reported at once and the worker keeps going. `answer` takes one entry per prompt, in order: `selections` with exact choice labels, `other` for a custom answer, and an optional `comment`. Pi Ask takes the answers directly through the worker's Shepherdr receiver and reports `accepted` or why it refused them; an Ask too old to publish its question that way is answered by the user in the worker's terminal. A handoff, an action only the user can take, is reported for the user to complete in the worker's terminal. `answer` returns once the worker took the answers; the work it resumes is reported through its watch. Retrying an answer Pi already recorded sends no input.
 
@@ -49,11 +49,21 @@ The worker needs this mod installed too. When it asks with `AskUserQuestion`, th
 
 Spawned Claude Code workers accept their controller's messages whatever either side's permission mode, so tasks are never held for approval in the worker's terminal. A profile's own `--settings` (inline JSON or an absolute path) is merged in; setting `crossSessionInbound` there overrides this, as does managed policy. A Claude Code worker also stops at its folder trust prompt in a folder it has not been trusted in; spawn reports that instead of starting it.
 
+## Antigravity workers
+
+Antigravity CLI (`agy`) agents in Core terminals work locally and on connected remote machines. `agy` reports its own status to Herdr Core (`app: "antigravity"`), including blocked `ask_question` prompts. To let Shepherdr find each worker's conversation ID and transcript (`transcript_full.jsonl`), install the bundled Antigravity plugin once wherever Antigravity workers run:
+
+```
+agy plugin install <path-to-shepherdr>/agy-plugin
+```
+
+Its `SessionStart` and `PreInvocation` hook labels the enclosing Core terminal with `antigravity.conversation_id` and `antigravity.transcript_path` (a no-op outside Herdr Core). Tasks, messages and slash commands go through Core's terminal input (`delivery: "terminal"`); `/quit` sends `/exit`, waits for Antigravity to leave the terminal and closes it. When a worker calls `ask_question`, Shepherdr reads the open prompts from the transcript and `answer` drives Antigravity's question TUI through Core keys, verifying the recorded answer in the transcript before returning. A spawned Antigravity worker creates its conversation on its first task and fails explicitly if the hook does not publish a conversation ID within 15 seconds. Like Claude Code, `agy` stops at its folder trust prompt in untrusted folders, which spawn reports before closing the terminal.
+
 ## Remote machines
 
 Remote agents are those on the machines added to the Core this Claude Code runs in (`hc machine add`, `hc machine ls`). Pass the machine's exact name or its stable ID from `list` as `machine` with every request about its agents; hostnames are not accepted, and a duplicated name needs the ID. Omitting `machine` means this machine. A machine that is not connected is listed as unavailable; reconnect it in Herdr.
 
-Each machine needs Herdr Core, Node.js and Pi with pi-shepherdr. Core runs everything there: Shepherdr copies its bridge once per version to `~/.local/share/claude-shepherdr/bridge/` on the machine and runs each operation with `hc exec --on`, so Core owns the connection and its authentication. Status changes arrive through this Core's event stream; transcripts there are watched by short runs of the bridge that end at the first write. Profiles and their preparation run on this machine; a remote worker gets its profile prompt as text, formatting intact. A spawn on another machine runs as a background terminal unless given `workspace` (a space on that machine) or `new_workspace`.
+Each machine needs Herdr Core, Node.js, and the worker runtime you plan to use there (Pi with pi-shepherdr, or Antigravity `agy` with the bundled `agy-plugin`). Core runs everything there: Shepherdr copies its bridge once per version to `~/.local/share/claude-shepherdr/bridge/` on the machine and runs each operation with `hc exec --on`, so Core owns the connection and its authentication. Status changes arrive through this Core's event stream; transcripts there are watched by short runs of the bridge that end at the first write. Profiles and their preparation run on this machine; a remote worker gets its profile prompt as text, formatting intact. A spawn on another machine runs as a background terminal unless given `workspace` (a space on that machine) or `new_workspace`.
 
 ## Orchestration mode
 
@@ -85,7 +95,9 @@ Claude Code profiles are separate, since pi-shepherdr does not read their fields
 
 `prompt` is appended to Claude Code's system prompt; `blocking`, `accepts` and `prepare` work as in Pi profiles, and `claude_args` are passed to `claude` as given.
 
-A worker runs on its profile's `model`. `other_models` lists the models a `spawn` may name instead with its `model` field, which the agent is told to pass only when you explicitly ask for that model; any other name is refused. The worker keeps the profile's effort and other settings, and a reopened worker keeps the model it was spawned with. The bundled profiles offer Claude Fable 5.2 this way.
+Antigravity profiles live in `agy-profiles/` (`agy-general`, `agy-explorer` and `agy-reviewer` on `gemini-4-neon-high` in `auto` mode), overridden by `$XDG_CONFIG_HOME/claude-shepherdr/agy-profiles/` when present. Each `profile.json` takes `description`, `model`, `mode` (`auto`, `accept-edits`, or `plan`), optional `effort`, `other_models`, `prompt` (delivered with the first task, like Pi profiles), `blocking`, `accepts`, `prepare` and `agy_args`.
+
+A worker runs on its profile's `model`. `other_models` lists the models a `spawn` may name instead with its `model` field, which the agent is told to pass only when you explicitly ask for that model; any other name is refused. The worker keeps the profile's effort and other settings, and a reopened worker keeps the model it was spawned with. The bundled Claude profiles offer Claude Fable 5.2 this way, and the bundled Antigravity profiles offer `gemini-4-neon-xhigh`, `gemini-4-carbon-high` and `gemini-3.8-flash-high`.
 
 ## Sessions and storage
 
