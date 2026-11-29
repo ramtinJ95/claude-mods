@@ -1,4 +1,4 @@
-// Starts a Pi or Claude Code worker in a new Core terminal. The controller's
+// Starts a Pi, Claude Code or Antigravity worker in a new Core terminal. The controller's
 // Core runs the terminal (with `on` for another machine), so it is the
 // controller's child and a Herdr window adopts it; the worker's machine
 // resolves its directory and program and waits for it to become ready.
