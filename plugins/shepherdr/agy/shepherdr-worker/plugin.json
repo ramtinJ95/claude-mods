@@ -1,0 +1,6 @@
+{
+	"name": "shepherdr-worker",
+	"displayName": "Shepherdr worker",
+	"version": "0.2.0",
+	"description": "Publishes an Antigravity CLI session's conversation ID and transcript path to Herdr Core so a Shepherdr controller in Claude Code can monitor, read and resume it"
+}

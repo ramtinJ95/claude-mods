@@ -82,19 +82,42 @@ async function recordFor(agent, worker, pendingWork) {
 	};
 }
 
-/** Delivers a prepared message; a task also returns the record that watches its outcome. */
+/**
+ * A task's record on the session that took it, when the worker published
+ * another than it showed before: the message is that session's newest input,
+ * so nothing there was seen yet.
+ */
+function followed(record, worker, before, taken) {
+	if (worker.savedSession(taken) === worker.savedSession(before)) return record;
+	const { sessionPath: _earlier, ...rest } = record;
+	const path = worker.sessionPath(taken);
+	return { ...rest, ...(path ? { sessionPath: path } : {}), seenInputId: null };
+}
+
+/**
+ * Delivers a prepared message; a task's result also carries the record that
+ * watches its outcome. `agent` is the worker as it took the message, which an
+ * adapter returns as `taken` when it learns the session only then.
+ */
 async function deliver(target, message, kind) {
 	const { agent, worker } = await resolveWorker(target);
 	const record =
 		kind === "task" ? await recordFor(agent, worker, false) : undefined;
-	const receipt = await worker.deliver(agent, message);
-	return { agent: agentSummary(agent), ...(record ? { record } : {}), ...receipt };
+	const { taken = agent, ...receipt } = await worker.deliver(agent, message);
+	return {
+		agent: taken,
+		result: {
+			agent: agentSummary(agent),
+			...(record ? { record: followed(record, worker, agent, taken) } : {}),
+			...receipt,
+		},
+	};
 }
 
 /** Worker-side operations; they never touch the controller's terminal. */
 const MACHINE_OPS = {
 	async "machine.list"({ status }) {
-		// Only Pi and Claude Code workers report what a worker needs.
+		// Only Pi, Claude Code and Antigravity workers report what a worker needs.
 		return (await localAgents())
 			.filter((agent) => agent.agent && agent.terminal_id !== ownTerminal())
 			.filter((agent) => !status || agent.agent_status === status)
@@ -120,13 +143,19 @@ const MACHINE_OPS = {
 	 * later resume reopens.
 	 */
 	async "machine.started"({ address, kind, cwd, message, messageKind = "task", session }) {
+		const worker = workerOfKind(kind);
+		const reopened = (agent) => {
+			if (session !== undefined && worker.savedSession(agent) !== session)
+				throw new Error(
+					"the reopened worker did not open its saved session; open that session yourself before retrying",
+				);
+		};
 		const agent = await awaitWorker(address, kind, cwd);
-		const saved = workerOfKind(kind).savedSession(agent);
-		if (session !== undefined && saved !== session)
-			throw new Error(
-				"the reopened worker did not open its saved session; open that session yourself before retrying",
-			);
-		return { ...(await deliver(agent.terminal_id, message, messageKind)), saved };
+		reopened(agent);
+		const { agent: taken, result } = await deliver(agent.terminal_id, message, messageKind);
+		// A worker that names its session only once it has input is checked again.
+		reopened(taken);
+		return { ...result, saved: worker.savedSession(taken) };
 	},
 	/**
 	 * Where a spawned worker (`terminalId`, `launch`) is now: `live` names the
@@ -180,8 +209,8 @@ const MACHINE_OPS = {
 			}),
 		);
 	},
-	"machine.deliver"({ target, message, kind }) {
-		return deliver(target, message, kind);
+	async "machine.deliver"({ target, message, kind }) {
+		return (await deliver(target, message, kind)).result;
 	},
 	async "machine.watch"({ target }) {
 		const { agent, worker } = await resolveWorker(target);
