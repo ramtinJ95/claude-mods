@@ -1,4 +1,4 @@
-// Starts a Pi or Claude Code worker in a new Core terminal. The controller's
+// Starts a Pi, Claude Code or Antigravity worker in a new Core terminal. The controller's
 // Core runs the terminal (with `on` for another machine), so it is the
 // controller's child and a Herdr window adopts it; the worker's machine
 // resolves its directory and program and waits for it to become ready.
@@ -177,7 +177,9 @@ async function ready(address) {
 					if (!agent.live)
 						throw new Error("agent process exited before becoming interactive");
 					if (agent.agent_status === "blocked")
-						throw new Error(`${address} is blocked during startup`);
+						throw new Error(
+							`${address} is blocked during startup${agent.blocked_kind ? ` (${agent.blocked_kind})` : ""}`,
+						);
 					const settled =
 						agent.agent_status === "idle" || agent.agent_status === "done";
 					if (settled && agent.agent && workerFor(agent).isReady(agent))

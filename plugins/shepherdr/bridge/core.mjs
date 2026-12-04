@@ -14,9 +14,12 @@ const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 const SUBSCRIPTION_IDLE_MS = 45_000;
 const LOCAL_ADDRESS = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
 
-/** Labels this mod and pi-shepherdr publish on a worker's terminal. */
+/** Labels this mod, pi-shepherdr and the bundled Antigravity plugin publish on a worker's terminal. */
 export const PI_SESSION_LABEL = "pi.session_file";
 export const CLAUDE_SESSION_LABEL = "claude.session_id";
+export const ANTIGRAVITY_SESSION_LABEL = "antigravity.conversation_id";
+export const ANTIGRAVITY_TRANSCRIPT_LABEL = "antigravity.transcript_path";
+export const ANTIGRAVITY_PUBLISHED_LABEL = "antigravity.published_ms";
 
 export function isLocalAddress(value) {
 	return typeof value === "string" && LOCAL_ADDRESS.test(value);
@@ -253,9 +256,10 @@ export function subscribe(filter, onChange, onEnd) {
 }
 
 /**
- * Pi and Claude Code report their status to Core themselves (OSC 7501, `app`
- * pi or claude-code); labels name their session. Labels outlive a kept
- * terminal's program, so they count only while that program reports.
+ * Pi, Claude Code and Antigravity report their status to Core themselves
+ * (OSC 7501, `app` pi, claude-code or antigravity); labels name their session.
+ * Labels outlive a kept terminal's program, so they count only while that
+ * program reports.
  */
 function workerSession(record) {
 	if (record.state !== "live") return undefined;
@@ -267,6 +271,19 @@ function workerSession(record) {
 		return labels[CLAUDE_SESSION_LABEL]
 			? { agent: "claude", kind: "id", value: labels[CLAUDE_SESSION_LABEL] }
 			: { agent: "claude" };
+	if (app === "antigravity")
+		return labels[ANTIGRAVITY_SESSION_LABEL]
+			? {
+					agent: "antigravity",
+					kind: "id",
+					value: labels[ANTIGRAVITY_SESSION_LABEL],
+					...(labels[ANTIGRAVITY_TRANSCRIPT_LABEL]
+						? { path: labels[ANTIGRAVITY_TRANSCRIPT_LABEL] }
+						: {}),
+					// When its hook last published the ID; 0 from a plugin too old to say.
+					published: Number(labels[ANTIGRAVITY_PUBLISHED_LABEL]) || 0,
+				}
+			: { agent: "antigravity" };
 	return undefined;
 }
 
