@@ -233,8 +233,8 @@ export function parseDetail(json: unknown): NexusDetail {
       isRecord(raw) && OUTPUT.has(str(raw.kind)) ? [{ kind: raw.kind as NexusDetail['outputs'][number]['kind'], ref: str(raw.ref) }] : [],
     ),
     agent: isRecord(json.agent) ? { parkedTasks: num(json.agent.parkedTasks) } : null,
-    conversation: isRecord(json.claudeWorker) ? 'claude' : isRecord(json.thread) && typeof json.thread.conversationId === 'string' ? 'agent' : null,
-    worker: isRecord(json.claudeWorker) ? { state: str(json.claudeWorker.state), model: strOrNull(json.claudeWorker.model), message: strOrNull(json.claudeWorker.message) } : null,
+    conversation: isRecord(json.worker) ? 'claude' : isRecord(json.thread) && typeof json.thread.conversationId === 'string' ? 'agent' : null,
+    worker: isRecord(json.worker) ? { state: str(json.worker.state), model: strOrNull(json.worker.model), message: strOrNull(json.worker.message) } : null,
     decisions: [...reviewReasons(json.review, thread.id), ...openQuestions(json.questions)],
     desired: wants,
     attach: json.attach,
@@ -610,7 +610,7 @@ const TURN_KINDS = new Set(['prompt', 'reply', 'tool', 'turn'])
  * does not know is skipped. Each tool result keeps its last `outputChars`, the pane's bound unless a caller asks for more.
  */
 export function parseClaudeConversation(json: unknown, outputChars = OUTPUT_CHARS): ClaudeReading {
-  if (!isRecord(json) || json.kind !== 'claude' || !Array.isArray(json.entries)) throw contractError('conversation', "a Claude worker's conversation")
+  if (!isRecord(json) || json.kind !== 'worker' || !Array.isArray(json.entries)) throw contractError('conversation', "a Claude worker's conversation")
   const rows: NexusRow[] = []
   const queued: string[] = []
   const opened = new Set<string>()
@@ -747,10 +747,10 @@ export function rowsText(rows: readonly NexusRow[], max: number): string {
 export type Sent = { kind: 'agent' } | { kind: 'claude'; outcome: 'sent' | 'queued'; resumed: boolean }
 
 export function parseSent(json: unknown): Sent {
-  const claude = isRecord(json) ? json.claude : undefined
-  if (claude === undefined) return { kind: 'agent' }
-  if (!isRecord(claude) || (claude.outcome !== 'sent' && claude.outcome !== 'queued')) throw contractError('send', 'a Claude send without its outcome')
-  return { kind: 'claude', outcome: claude.outcome, resumed: claude.resumed === true }
+  const worker = isRecord(json) ? json.worker : undefined
+  if (worker === undefined) return { kind: 'agent' }
+  if (!isRecord(worker) || (worker.outcome !== 'sent' && worker.outcome !== 'queued')) throw contractError('send', 'a Claude send without its outcome')
+  return { kind: 'claude', outcome: worker.outcome, resumed: worker.resumed === true }
 }
 
 /** What a send says it did, in the person's words. */

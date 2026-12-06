@@ -381,7 +381,7 @@ test('a deadline too near for the second reading ends the wait unsettled, never 
 const waitResult = async (call: Promise<unknown>) => JSON.parse(String(((await call) as { result: string }).result)) as Record<string, unknown>
 
 test('wait on a worker still launching waits for a first turn, and a stalled launch ends the wait with its diagnostic', async ($, on) => {
-  const launching = { ...WORKER_DETAIL, claudeWorker: { model: 'claude-opus-5-5', state: 'starting' } }
+  const launching = { ...WORKER_DETAIL, worker: { model: 'claude-opus-5-5', state: 'starting' } }
   const cli = fake({ threads: [WORKER], detail: launching, conversation: { ...CONVERSATION, entries: [], working: false, readAt: null } })
   const { clock } = await boot($, on, cli)
   let isDone = false
@@ -395,7 +395,7 @@ test('wait on a worker still launching waits for a first turn, and a stalled lau
   cli.conversation = { ...CONVERSATION, entries: CONVERSATION.entries.slice(0, 2), working: false }
   await clock.advance(4_000)
   expect(await waitResult(waiting)).toMatchObject({ settled: true, run: 'idle', worker: { state: 'started' }, reply: 'Adding `/healthz`.' })
-  cli.detail = { ...WORKER_DETAIL, claudeWorker: { model: 'claude-opus-5-5', state: 'stalled', message: 'pane line 20' } }
+  cli.detail = { ...WORKER_DETAIL, worker: { model: 'claude-opus-5-5', state: 'stalled', message: 'pane line 20' } }
   cli.conversation = { ...CONVERSATION, entries: [], working: false, readAt: null }
   const reads = cli.spawns.length
   expect(await waitResult($.tool.call({ tool: 'mcp__nexus__wait', thread: WORKER.id, timeout_seconds: 60 } as never))).toMatchObject({ settled: true, worker: { state: 'stalled', message: 'pane line 20' }, reply: null })
@@ -469,7 +469,7 @@ test("read and wait on a worker use the CLI's whole transcript window, not the r
 })
 
 test('a worker that can no longer run settles at once, even while its launch is still starting', async ($, on) => {
-  const starting = { ...WORKER_DETAIL, claudeWorker: { model: 'claude-opus-5-5', state: 'starting' } }
+  const starting = { ...WORKER_DETAIL, worker: { model: 'claude-opus-5-5', state: 'starting' } }
   const empty = { ...CONVERSATION, entries: [], working: false, readAt: null }
   const failedPylon = { ...starting, pylon: { ...WORKER_DETAIL.pylon, actualState: 'failed', failed: 'the VM did not boot' } }
   const cli = fake({ threads: [WORKER], detail: failedPylon, conversation: empty })

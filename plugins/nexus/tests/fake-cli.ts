@@ -116,11 +116,11 @@ export const live = (extra: Record<string, unknown> = {}) => ({ type: 'live', th
 
 /** A Claude Code worker thread (CLI 0.17.0): no harness conversation, its turn a reported session's. */
 export const WORKER = { ...THREAD, id: 'th-c1a0de000009', title: 'Add a health check', conversationId: null, agentTurnRunning: false, sessionTurnRunning: true }
-export const WORKER_DETAIL = { ...DETAIL, thread: WORKER, agent: null, claudeWorker: { model: 'claude-opus-5-5', state: 'started' } }
+export const WORKER_DETAIL = { ...DETAIL, thread: WORKER, agent: null, worker: { model: 'claude-opus-5-5', state: 'started' } }
 
 /** What `nexus conversation` prints for the worker: a prompt, an answer, an edit, a failed command, a message queued behind the turn. */
 export const CONVERSATION = {
-  kind: 'claude',
+  kind: 'worker',
   session: '5e55-10n',
   entries: [
     { kind: 'prompt', at: T0 - 90_000, text: '/poteto-mode add a health check', from: 'command' },
