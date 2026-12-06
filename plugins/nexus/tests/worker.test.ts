@@ -41,7 +41,7 @@ test("a Claude Code worker's conversation is its transcript, read with each poll
 })
 
 test('a message to a worker is typed into its session, and the pane says whether Claude took it or queued it', async ($, on) => {
-  const { cli, ui } = await opened($, on, { sent: { claude: { session: '5e55-10n', outcome: 'queued', resumed: false } } })
+  const { cli, ui } = await opened($, on, { sent: { worker: { session: '5e55-10n', outcome: 'queued', resumed: false } } })
   await keys(ui, 'i')
   await ui.input({ key: await field(ui, 'compose'), text: 'and a readiness probe' })
   expect(cli.runs).toContainEqual(['send', '--json', WORKER.id, '--', 'and a readiness probe'])
@@ -49,7 +49,7 @@ test('a message to a worker is typed into its session, and the pane says whether
 })
 
 test("a worker's Actions menu interrupts Claude's turn but offers no harness retry, and Pylon shows its launch with a stalled one's diagnostic", async ($, on) => {
-  const stalled = { ...WORKER_DETAIL, claudeWorker: { model: 'claude-opus-5-5', state: 'stalled', message: Array.from({ length: 20 }, (_, index) => `pane line ${index + 1}`).join('\n') } }
+  const stalled = { ...WORKER_DETAIL, worker: { model: 'claude-opus-5-5', state: 'stalled', message: Array.from({ length: 20 }, (_, index) => `pane line ${index + 1}`).join('\n') } }
   const { ui } = await opened($, on, { detail: stalled })
   await keys(ui, 'm')
   const menu = (await ui.findAll({ type: 'Button' })).flatMap(one => (one.key?.startsWith('menu-') ? [one.key] : []))
@@ -122,7 +122,7 @@ test("while the person is attached in a Herdr tab, the worker's transcript is no
 })
 
 test("a send to a worker outlasts the CLI's two minutes of waking a paused pylon", async ($, on) => {
-  const { cli, clock, ui } = await opened($, on, { sent: { claude: { session: '5e55-10n', outcome: 'sent', resumed: true } }, slow: { send: 80_000 } })
+  const { cli, clock, ui } = await opened($, on, { sent: { worker: { session: '5e55-10n', outcome: 'sent', resumed: true } }, slow: { send: 80_000 } })
   await keys(ui, 'i')
   const sending = ui.input({ key: await field(ui, 'compose'), text: 'wake up and continue' })
   await clock.advance(80_000)

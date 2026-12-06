@@ -564,7 +564,7 @@ describe('Claude Code worker threads', () => {
 
   test('a prompt from elsewhere, a background task, a notice, a pull request once by its URL and a record Nexus does not know show as notices; the entries left out count', () => {
     const reading = parseClaudeConversation({
-      kind: 'claude',
+      kind: 'worker',
       session: null,
       dropped: 12,
       readAt: null,
@@ -604,15 +604,15 @@ describe('Claude Code worker threads', () => {
   test("a worker's details say whose conversation it has and how its launch went; a reported session's turn counts as working", () => {
     const detail = parseDetail(WORKER_DETAIL)
     expect(detail).toMatchObject({ conversation: 'claude', worker: { state: 'started', model: 'claude-opus-5-5', message: null }, thread: { agentTurnRunning: true } })
-    expect(parseDetail({ ...WORKER_DETAIL, claudeWorker: { model: null, state: 'stalled', message: 'no launch receipt' } }).worker).toEqual({ state: 'stalled', model: null, message: 'no launch receipt' })
+    expect(parseDetail({ ...WORKER_DETAIL, worker: { model: null, state: 'stalled', message: 'no launch receipt' } }).worker).toEqual({ state: 'stalled', model: null, message: 'no launch receipt' })
     expect(parseDetail({ ...DETAIL, thread: { ...THREADS[0], conversationId: null } }).conversation).toBeNull()
   })
 
   test("a send says what it did: a harness thread's message queued for its agent, or typed into the worker's session, resumed first or queued behind its turn", () => {
     expect(sentText('th-1', parseSent({ submission: 3 }))).toBe('Sent to th-1.')
-    expect(sentText('th-1', parseSent({ claude: { session: 's', outcome: 'sent', resumed: false } }))).toBe('Sent to the Claude Code session of th-1.')
-    expect(sentText('th-1', parseSent({ claude: { session: 's', outcome: 'sent', resumed: true } }))).toBe('Sent to the Claude Code session of th-1. Nexus resumed the session first, as no pane ran it.')
-    expect(sentText('th-1', parseSent({ claude: { session: 's', outcome: 'queued', resumed: false } }))).toBe('Queued in the Claude Code session of th-1: Claude reads it at its next tool step, or after this turn.')
-    expect(() => parseSent({ claude: { session: 's' } })).toThrow('without its outcome')
+    expect(sentText('th-1', parseSent({ worker: { session: 's', outcome: 'sent', resumed: false } }))).toBe('Sent to the Claude Code session of th-1.')
+    expect(sentText('th-1', parseSent({ worker: { session: 's', outcome: 'sent', resumed: true } }))).toBe('Sent to the Claude Code session of th-1. Nexus resumed the session first, as no pane ran it.')
+    expect(sentText('th-1', parseSent({ worker: { session: 's', outcome: 'queued', resumed: false } }))).toBe('Queued in the Claude Code session of th-1: Claude reads it at its next tool step, or after this turn.')
+    expect(() => parseSent({ worker: { session: 's' } })).toThrow('without its outcome')
   })
 })
