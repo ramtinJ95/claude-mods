@@ -153,6 +153,11 @@ export function isReady(agent) {
 	return agent.agent === kind;
 }
 
+/** agy reports auth blocked even while automatically restoring its saved sign-in. */
+export function startupPending(agent) {
+	return agent.agent === kind && agent.blocked_kind === "auth";
+}
+
 /**
  * Waits for the worker's hook to publish its conversation after `since`, when
  * it was last seen idle: only then is the terminal's label this session's, not
