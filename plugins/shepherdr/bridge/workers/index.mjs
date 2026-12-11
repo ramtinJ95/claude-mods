@@ -11,7 +11,8 @@
 // deliver may return `taken`, the agent on the session that took the message,
 // when the worker names its session only once it has input.
 // Optional startupFailure(screen) -> message? explains a terminal where a
-// launch failed.
+// launch failed. startupPending(agent) -> boolean? lets a blocked startup
+// settle within the readiness deadline instead of failing immediately.
 // view().ask is { toolCallId, delivery?: "steer", prompts: [{ title, body?,
 // multiple, choices }] }, where "steer" marks a question asked while the worker
 // continues; answers are [{ selections?, other?, comment? }] in prompt order,

@@ -151,11 +151,12 @@ export async function launch({ params, agent, argv, target, machine, existing, c
 	return { address, name };
 }
 
-/** Resolves once the worker's terminal hosts a ready worker; rejects when it exits or blocks. */
-async function ready(address) {
+/** Resolves once ready; only adapter-declared startup blocks may wait until the deadline. */
+async function ready(address, worker) {
 	return new Promise((resolve, reject) => {
 		let done = false;
 		let subscription;
+		let latest;
 		const finish = (error, agent) => {
 			if (done) return;
 			done = true;
@@ -164,19 +165,22 @@ async function ready(address) {
 			if (error) reject(error);
 			else resolve(agent);
 		};
-		const timer = setTimeout(
-			() => finish(new Error(`timed out waiting for ${address} to become ready`)),
-			READY_TIMEOUT_MS,
-		);
+		const timer = setTimeout(() => {
+			const blocked = latest?.agent_status === "blocked"
+				? `; still blocked during startup${latest.blocked_kind ? ` (${latest.blocked_kind})` : ""}`
+				: "";
+			finish(new Error(`timed out waiting for ${address} to become ready${blocked}`));
+		}, READY_TIMEOUT_MS);
 		let chain = Promise.resolve();
 		const inspect = () => {
 			chain = chain
 				.then(async () => {
 					if (done) return;
 					const agent = await getAgent(address);
+					latest = agent;
 					if (!agent.live)
 						throw new Error("agent process exited before becoming interactive");
-					if (agent.agent_status === "blocked")
+					if (agent.agent_status === "blocked" && !worker.startupPending?.(agent))
 						throw new Error(
 							`${address} is blocked during startup${agent.blocked_kind ? ` (${agent.blocked_kind})` : ""}`,
 						);
@@ -225,7 +229,7 @@ async function startupError(address, cwd, worker, error) {
 export async function awaitWorker(address, kind, cwd) {
 	const worker = workerOfKind(kind);
 	try {
-		const agent = await ready(address);
+		const agent = await ready(address, worker);
 		await worker.awaitStartup?.(agent);
 		return agent;
 	} catch (error) {
