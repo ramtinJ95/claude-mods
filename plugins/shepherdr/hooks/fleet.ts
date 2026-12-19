@@ -103,7 +103,7 @@ function questionHint(ask: Ask | undefined): string {
 function bodyFor({ record, status, reply, stopReason, ask }: Report): string[] {
   switch (status) {
     case 'done': {
-      // Pi says how the message ended: aborted by its user, or cut at a length limit.
+      // How the turn ended, where the transcript says: aborted by the worker's user, or for Pi cut at a length limit.
       const early = stopReason !== undefined && stopReason !== 'stop'
       if (!reply) return [early ? `Its turn ended early (${stopReason}) without a reply.` : 'Finished without a reply.']
       return [reply, early ? `Its turn ended early (${stopReason}); the reply may be incomplete.` : FOLLOW_UP]

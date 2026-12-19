@@ -6,6 +6,7 @@ import { cachedView, scanBackward } from "../vendor/shepherdr-session.mjs";
 
 // Local slash commands and interruptions are recorded as user rows, but they
 // are not work given to the worker.
+const INTERRUPTED = /^\s*\[Request interrupted/;
 const NOT_INPUT = /^\s*(?:<command-name>|<local-command-|\[Request interrupted)/;
 
 function blocks(message) {
@@ -71,12 +72,16 @@ async function sessionView(path, size) {
 	let targetId;
 	let input;
 	let assistant;
-	// The newest reply is the run of assistant text up to the tool call or
-	// prompt before it.
+	// The newest reply is the run of assistant text after the newest tool call,
+	// tool result or input. Claude Code writes narration as a text row ahead of
+	// its tool call, so text before a call never stands in for a final message
+	// that is not written yet or that an interruption cut off.
 	let replyOpen = true;
 	let replyText = "";
 	let replyId;
 	let replyError = false;
+	// The row of an interruption newer than any reply text: the turn ended early.
+	let interruptedId;
 	let assistantAfterInput;
 	const askResults = new Map();
 	const result = () => ({
@@ -90,12 +95,10 @@ async function sessionView(path, size) {
 	const closeReply = () => {
 		if (!replyOpen) return;
 		replyOpen = false;
-		if (replyId && (replyText || replyError))
-			assistant = {
-				id: replyId,
-				text: replyText,
-				...(replyError ? { stopReason: "error" } : {}),
-			};
+		const stopReason = replyError ? "error" : interruptedId ? "aborted" : undefined;
+		const id = replyId ?? interruptedId;
+		if (id)
+			assistant = { id, text: replyText, ...(stopReason ? { stopReason } : {}) };
 	};
 	const inspect = (line) => {
 		if (line.length === 0) return false;
@@ -109,20 +112,27 @@ async function sessionView(path, size) {
 		targetId ??= entry.uuid;
 		if (entry.uuid !== targetId) return false;
 		if (entry.type === "user") {
-			for (const block of blocks(entry.message))
+			let toolResult = false;
+			for (const block of blocks(entry.message)) {
+				if (block?.type !== "tool_result") continue;
+				toolResult = true;
 				if (
-					block?.type === "tool_result" &&
 					typeof block.tool_use_id === "string" &&
 					entry.toolUseResult?.questions &&
 					!askResults.has(block.tool_use_id)
 				)
 					askResults.set(block.tool_use_id, askResult(block, entry));
-			if (replyId) closeReply();
+			}
+			if (replyOpen && !replyId && INTERRUPTED.test(textOf(entry.message)))
+				interruptedId ??= entry.uuid;
+			// Rows Claude Code adds after a reply (reminders, local commands) do
+			// not end the search for it; a tool result does.
+			if (replyId || toolResult) closeReply();
 		}
 		if (!input && (entry.type === "user" || entry.type === "attachment")) {
 			const text = inputText(entry);
 			if (text) {
-				if (replyId) closeReply();
+				closeReply();
 				input = { id: entry.uuid, text };
 				assistantAfterInput = Boolean(assistant);
 			}
@@ -130,8 +140,8 @@ async function sessionView(path, size) {
 		if (entry.type === "assistant") {
 			const content = blocks(entry.message);
 			const toolUses = content.filter((block) => block?.type === "tool_use");
-			if (toolUses.length && replyId) closeReply();
-			else if (replyOpen && !toolUses.length) {
+			if (toolUses.length) closeReply();
+			else if (replyOpen) {
 				const text = textOf(entry.message);
 				if (text || entry.isApiErrorMessage) {
 					replyId ??= entry.uuid;
