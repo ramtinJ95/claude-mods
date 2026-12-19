@@ -7,6 +7,12 @@
 // `step_index`. A PLANNER_RESPONSE with `tool_calls` at step S has each tool
 // call's result recorded as a GENERIC step at S + 1 + index; an ask_question
 // call with no corresponding GENERIC step yet is open.
+//
+// A text-only PLANNER_RESPONSE does not end a turn by itself: Antigravity moves
+// a long command to the background, the model writes "Waiting for ..." and a
+// SYSTEM_MESSAGE from the task wakes it later. The reply is therefore only the
+// text after the newest tool call, tool result, message to the model or input,
+// so narration never stands in for a final message that is missing.
 import { cachedView, scanBackward } from "../vendor/shepherdr-session.mjs";
 
 const USER_REQUEST = /<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/;
@@ -75,7 +81,8 @@ async function sessionView(path, size) {
 	let replyOpen = true;
 	let replyText = "";
 	let replyId;
-	let replyError = false;
+	// How the turn ended, when not with a reply: "error" or "aborted".
+	let replyStop;
 	let assistantAfterInput;
 	// Whether no later step was read yet: the scan runs newest first.
 	let newest = true;
@@ -95,11 +102,11 @@ async function sessionView(path, size) {
 	const closeReply = () => {
 		if (!replyOpen) return;
 		replyOpen = false;
-		if (replyId && (replyText || replyError))
+		if (replyId && (replyText || replyStop))
 			assistant = {
 				id: replyId,
 				text: replyText,
-				...(replyError ? { stopReason: "error" } : {}),
+				...(replyStop ? { stopReason: replyStop } : {}),
 			};
 	};
 
@@ -114,11 +121,24 @@ async function sessionView(path, size) {
 		if (typeof entry.step_index !== "number") return false;
 		const last = newest;
 		newest = false;
+		// Interrupting a turn cancels the step it was in and writes nothing after it.
+		if (last && entry.status === "CANCELED") {
+			replyId = String(entry.step_index);
+			replyStop = "aborted";
+		}
 
 		if (entry.type === "GENERIC") {
 			stepResults.set(entry.step_index, entry);
-			if (replyId) closeReply();
+			closeReply();
 			return false;
+		}
+
+		// Hooks inject context as SYSTEM_SDK steps, also after a reply. Any other
+		// system step is a message to the model (a finished background task, a
+		// subagent's report, a blocked stop) that starts its next response.
+		if (entry.type === "SYSTEM_MESSAGE") {
+			if (entry.source !== "SYSTEM_SDK") closeReply();
+			return Boolean(input && !replyOpen);
 		}
 
 		// Antigravity retries a failed model call, so an error is the turn's
@@ -128,7 +148,7 @@ async function sessionView(path, size) {
 			else if (last && typeof entry.error === "string" && entry.error) {
 				replyId = String(entry.step_index);
 				replyText = entry.error;
-				replyError = true;
+				replyStop = "error";
 				closeReply();
 			}
 			return false;
@@ -137,7 +157,7 @@ async function sessionView(path, size) {
 		if (entry.type === "USER_INPUT") {
 			const text = userInputText(entry.content);
 			if (text && !input) {
-				if (replyId) closeReply();
+				closeReply();
 				input = { id: String(entry.step_index), text };
 				assistantAfterInput = Boolean(assistant);
 			}
@@ -159,11 +179,11 @@ async function sessionView(path, size) {
 					if (settled) {
 						if (!askResults.has(askId))
 							askResults.set(askId, askResult(settled, prompts));
-					} else if (!ask && !input && !assistant) {
+					} else if (!ask && !input && !assistant && entry.status !== "CANCELED") {
 						ask = { toolCallId: askId, prompts };
 					}
 				}
-				if (replyId) closeReply();
+				closeReply();
 				return false;
 			}
 			if (replyOpen) {
@@ -179,7 +199,7 @@ async function sessionView(path, size) {
 				if (text || isError) {
 					replyId ??= String(entry.step_index);
 					replyText = replyText ? `${text}\n${replyText}` : text;
-					if (isError) replyError = true;
+					if (isError) replyStop ??= "error";
 				}
 			}
 		}
