@@ -12,8 +12,11 @@ import { MESSAGE_LIMIT, useHistory } from './history.ts'
 import {
   agentIdOf,
   agentName,
+  integer,
+  MUTATIONS,
   type Note,
   noteFileName,
+  notesPrefix,
   ROOT,
   recentPaths,
   resolvePath,
@@ -21,6 +24,7 @@ import {
   WRITE_ACTIONS,
 } from './notes.ts'
 import {
+  afterCompaction,
   GUIDANCE,
   newState,
   nextWindow,
@@ -29,6 +33,9 @@ import {
   reminderFor,
   remindersDone,
   type SessionState,
+  TASK_BOUNDARY_PRESETS,
+  taskBoundaryFor,
+  tokenLabel,
   type WindowIdentity,
   windowMarker,
   windowText,
@@ -50,6 +57,7 @@ const ACTIONS: Record<Namespace, Record<string, ActionSpec>> = {
     search: { fields: ['query', 'path', 'limit', 'max_matches_per_file', 'recent_file_first'], required: ['query'] },
     append: { fields: ['path', 'text'], required: ['path', 'text'] },
     write: { fields: ['path', 'text'], required: ['path', 'text'] },
+    delete: { fields: ['path'], required: ['path'] },
   },
   history: {
     list_windows: { fields: ['agent_name', 'limit', 'recent_first'] },
@@ -93,7 +101,7 @@ const NOTES_SCHEMA = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: actionNames('notes') },
-    path: { type: 'string', description: 'File for read, write and append; prefix for list and search' },
+    path: { type: 'string', description: 'File for read, write, append and delete; prefix for list and search' },
     text: STRING,
     query: STRING,
     start_line: POSITIVE,
@@ -147,7 +155,7 @@ const TOOLS = [
   {
     name: 'notes',
     // The description carries the checkpoint guidance: prompt events do not reach this mod (see AGENTS.md).
-    description: `Persistent notes. write replaces; append adds. Virtual paths: relative uses current agent; cross-agent uses <agent>/notes[/path], read-only. Call with no arguments for help.\n\n${GUIDANCE}`,
+    description: `Persistent notes. write replaces; append adds; delete removes. Virtual paths: relative uses current agent; cross-agent uses <agent>/notes[/path], read-only. list and search without a path cover every agent. Call with no arguments for help.\n\n${GUIDANCE}`,
     inputSchema: NOTES_SCHEMA,
     isDeferred: false,
   },
@@ -303,6 +311,8 @@ let notesQueue: Promise<unknown> = Promise.resolve()
 let normalCompaction = false
 /** The /notes setting: new_context may take `resume: false`, for a window that waits for the user once the task is done. */
 let taskCompletionRollover = false
+/** The /notes setting: the context size, in tokens, past which the agent is nudged to roll over at its next task boundary; 0 is off. */
+let taskBoundaryReminder = 0
 /**
  * Whether our session.compact hook answers (`hooked`) or Claude Code skips it (`blocked`), as the last rollover or
  * compaction found; unknown until then, and treated as possibly blocked. Kept in the store, so where the hook
@@ -390,7 +400,7 @@ async function loadSession($: EngineInterface, dir: string) {
         windowNumber: markers.filter((m) => m && !m.repeated).length,
       }
     for (const use of [...messages[i]!.toolUses].reverse()) {
-      if (use.tool !== NOTES_TOOL || use.isError || !WRITE_ACTIONS.includes(currentAction('notes', use.input['action'])))
+      if (use.tool !== NOTES_TOOL || use.isError || !MUTATIONS.includes(currentAction('notes', use.input['action'])))
         continue
       sawWrite = true
       const file = await revisionPath($, use.tool_use_id)
@@ -418,6 +428,24 @@ async function saveState($: EngineInterface, dir: string, state: SessionState) {
 
 async function writeNote($: EngineInterface, dir: string, note: Note) {
   await $.fs.write(`${dir}/${await noteFileName(note.path)}`, JSON.stringify(note))
+}
+
+/** $.fs cannot delete. */
+async function removeNote($: EngineInterface, dir: string, path: string) {
+  const run = await $.process.run(['rm', '-f', '--', `${dir}/${await noteFileName(path)}`])
+  if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `rm exited ${run.exitCode}`)
+}
+
+/** Every agent's notes under their full virtual paths: what list and search cover when no path narrows them. */
+async function allNotes($: EngineInterface, self: string): Promise<Map<string, Note>> {
+  const { state } = await session($)
+  const merged = new Map<string, Note>()
+  for (const agent of new Set([ROOT, self, ...(state.agents ?? [])]))
+    for (const note of (await readNotes($, await notesDir($, agent))).values()) {
+      const path = notesPrefix(agent) + note.path
+      merged.set(path, { ...note, path })
+    }
+  return merged
 }
 
 async function readNotes($: EngineInterface, dir: string): Promise<Map<string, Note>> {
@@ -571,8 +599,11 @@ const CHARS_PER_TOKEN = 3
 let measured: number | undefined
 const UNSEEN_COMPACTION_DROP = 0.1
 
-/** The context reminder due once `unsentChars` more reach the model, marked sent. Each fires once per window. */
-async function dueReminder($: EngineInterface, unsentChars: number): Promise<string | undefined> {
+/**
+ * The context reminder due once `unsentChars` more reach the model, marked sent. Each fires once per window.
+ * The task-boundary one goes out only `afterTools`: it asks for a rollover at the next boundary of agentic work.
+ */
+async function dueReminder($: EngineInterface, unsentChars: number, afterTools = false): Promise<string | undefined> {
   const { dir, state } = await session($)
   // Where the hook answers, compaction resets reminders there, so a reminded-out window needs no measuring.
   if (compaction === 'hooked' && remindersDone(state)) return
@@ -582,14 +613,19 @@ async function dueReminder($: EngineInterface, unsentChars: number): Promise<str
     // grows within a window, so a clear fall since the last check, or none measured (also on resume), means one ran.
     const compacted = tokens === undefined || (measured !== undefined && measured - tokens > limit * UNSEEN_COMPACTION_DROP)
     measured = tokens
-    if (compacted && state.reminded.length) {
-      state.reminded = []
+    const kept = afterCompaction(state.reminded)
+    if (compacted && kept.length < state.reminded.length) {
+      state.reminded = kept
       await saveState($, dir, state)
     }
   }
   if (remindersDone(state)) return
   const estimate = tokens === undefined ? undefined : tokens + unsentChars / CHARS_PER_TOKEN
-  const reminder = reminderFor(state, estimate === undefined || limit <= 0 ? undefined : (100 * estimate) / limit)
+  const reminder =
+    reminderFor(state, estimate === undefined || limit <= 0 ? undefined : (100 * estimate) / limit) ??
+    (afterTools && estimate !== undefined
+      ? taskBoundaryFor(state, estimate, limit, taskBoundaryReminder, taskCompletionRollover)
+      : undefined)
   if (reminder) await saveState($, dir, state)
   return reminder
 }
@@ -599,7 +635,7 @@ async function remind($: EngineInterface, agentId: string | undefined, called: T
   if (agentId !== undefined || called.deny !== undefined) return called
   batchChars += (called.text ?? (typeof called.result === 'string' ? called.result : JSON.stringify(called.result ?? ''))).length
   try {
-    const reminder = await dueReminder($, batchChars)
+    const reminder = await dueReminder($, batchChars, true)
     return reminder ? { ...called, context: [...(called.context ?? []), reminder] } : called
   } catch {
     return called
@@ -614,26 +650,32 @@ function callNotes($: EngineInterface, e: ToolCallInput): Promise<ToolCallResult
 
 async function runNotes($: EngineInterface, e: ToolCallInput): Promise<ToolCallResult> {
   const params = args(e, 'notes')
-  const isWrite = WRITE_ACTIONS.includes(params['action'])
+  const action = params['action']
+  // A delete changes notes without being a save: it neither satisfies new_context nor fails it.
+  const isWrite = WRITE_ACTIONS.includes(action)
   const main = e.agentId === undefined
   try {
     const help = discovery('notes', params)
     if (help) return result(help)
     const { scoped, spec } = relevant('notes', params)
     const self = agentName(e.agentId)
+    const now = await $.clock.now()
+    const everyone = (action === 'list' || action === 'search') && !String(scoped['path'] ?? '').trim()
+    if (everyone) return result(useNotes(await allNotes($, self), { ...scoped, path: '' }, now, '').payload)
     const target = resolvePath(scoped['path'], self, spec.required?.includes('path') ?? false)
-    if (isWrite && target.agent !== self)
-      throw new Error(`Write only your own notes, with a relative path. ${target.agent}'s notes are read-only here.`)
+    if (MUTATIONS.includes(action) && target.agent !== self)
+      throw new Error(`Change only your own notes, with a relative path. ${target.agent}'s notes are read-only here.`)
     if (!(await isSessionAgent($, self, target.agent)))
       throw new Error(`${target.agent} is not an agent of this session. Use a relative path for your own notes.`)
     const dir = await notesDir($, target.agent)
-    const notes = params['action'] === 'read' ? await readNote($, dir, target.path) : await readNotes($, dir)
-    const { payload, write } = useNotes(notes, { ...scoped, path: target.path }, await $.clock.now(), target.agent)
-    if (!write) return result(payload)
+    const notes = action === 'read' ? await readNote($, dir, target.path) : await readNotes($, dir)
+    const { payload, write, remove } = useNotes(notes, { ...scoped, path: target.path }, now, notesPrefix(target.agent))
+    if (!write && remove === undefined) return result(payload)
     const { dir: sessionDir, state } = await session($)
     // The revision is the receipt a fork rebuilds root notes from. Subagent notes need none: they
     // live under the agent ID, which a fork shares. Its size is checked before anything changes.
-    notes.set(write.path, write)
+    if (write) notes.set(write.path, write)
+    else notes.delete(remove!)
     const revision =
       e.tool_use_id && main
         ? JSON.stringify({
@@ -645,24 +687,33 @@ async function runNotes($: EngineInterface, e: ToolCallInput): Promise<ToolCallR
         : undefined
     if (revision && new TextEncoder().encode(revision).length > REVISION_LIMIT)
       throw new Error('Notes exceed 4 MB in total. Shorten or replace existing notes, then save again.')
-    try {
-      await writeNote($, dir, write)
-    } catch {
-      throw new Error('Note could not be saved. Retry after local storage is available.')
-    }
+    if (write)
+      try {
+        await writeNote($, dir, write)
+      } catch {
+        throw new Error('Note could not be saved. Retry after local storage is available.')
+      }
+    else
+      try {
+        await removeNote($, dir, remove!)
+      } catch (error) {
+        throw new Error(`Note could not be deleted: ${message(error)}`)
+      }
     if (revision)
       try {
         await $.fs.write(await revisionPath($, e.tool_use_id!), revision)
       } catch {
         throw new Error(
-          `${payload['path']} was saved, but forks of this session will not see it. Read it back and save it again with write.`,
+          write
+            ? `${payload['path']} was saved, but forks of this session will not see it. Read it back and save it again with write.`
+            : `${payload['path']} was deleted, but forks of this session will still see it until your next successful write.`,
         )
       }
     if (!main && !state.agents?.includes(self)) {
       state.agents = [...(state.agents ?? []), self]
       await saveState($, sessionDir, state)
     }
-    if (main && turn) {
+    if (write && main && turn) {
       turn.group.saved = true
       turn.written = turn.group
     }
@@ -728,12 +779,18 @@ async function refreshPanel($: EngineInterface) {
 }
 
 async function saveSettings($: EngineInterface) {
-  await $.store.set('settings', { normalCompaction, taskCompletionRollover })
+  await $.store.set('settings', { normalCompaction, taskCompletionRollover, taskBoundaryReminder })
   showPanel($, { message: undefined })
 }
 
 async function toggleNormalCompaction($: EngineInterface) {
   normalCompaction = !normalCompaction
+  await saveSettings($)
+}
+
+/** The next preset; a value from outside the presets goes back to off. */
+async function cycleTaskBoundaryReminder($: EngineInterface) {
+  taskBoundaryReminder = TASK_BOUNDARY_PRESETS[TASK_BOUNDARY_PRESETS.indexOf(taskBoundaryReminder) + 1] ?? 0
   await saveSettings($)
 }
 
@@ -829,9 +886,12 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     const [settings, found] = await Promise.all([$.store.get('settings'), $.store.get('compaction')])
-    const saved = settings as { normalCompaction?: boolean; taskCompletionRollover?: boolean } | undefined
+    const saved = settings as
+      | { normalCompaction?: boolean; taskCompletionRollover?: boolean; taskBoundaryReminder?: unknown }
+      | undefined
     normalCompaction = saved?.normalCompaction === true
     taskCompletionRollover = saved?.taskCompletionRollover === true
+    taskBoundaryReminder = integer(saved?.taskBoundaryReminder, 0, Number.MAX_SAFE_INTEGER, 0)
     compaction = found as typeof compaction
     for (const tool of [...TOOLS, newContextTool(taskCompletionRollover)]) await $.tool.register(tool)
     await $.command.register({ name: 'notes', description: 'Notes continuity status and settings' })
@@ -955,7 +1015,7 @@ export const register: Register = (on) => {
     if (!compacted.messages) return compacted
     idleCheckpointWindowId = undefined
     const { dir, state } = await session($)
-    state.reminded = []
+    state.reminded = afterCompaction(state.reminded)
     await saveState($, dir, state)
     const marker = windowText(ROOT, state.window, recentPaths(await readNotes($, rootNotesDir(dir)), ROOT), true)
     return { ...compacted, messages: [{ role: 'user', text: marker, toolUses: [] }, ...compacted.messages] }
@@ -1053,6 +1113,11 @@ export const register: Register = (on) => {
         Button,
         { key: 'waits', hotkey: 't', onPress: () => void toggleTaskCompletionRollover($) },
         `Task-completion rollover: ${taskCompletionRollover ? 'on' : 'off'}`,
+      ),
+      h(
+        Button,
+        { key: 'boundary', hotkey: 'b', onPress: () => void cycleTaskBoundaryReminder($) },
+        `Task-boundary reminder: ${taskBoundaryReminder ? `at ${tokenLabel(taskBoundaryReminder)} tokens` : 'off'}`,
       ),
       prune,
       panel.confirmPrune &&

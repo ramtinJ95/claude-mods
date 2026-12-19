@@ -10,6 +10,8 @@ export const ROOT = '/root'
 const AGENT_ID = '[A-Za-z0-9_-]+'
 
 export const WRITE_ACTIONS: readonly unknown[] = ['write', 'append']
+/** Every action that changes notes. A delete changes them without being a save. */
+export const MUTATIONS: readonly unknown[] = [...WRITE_ACTIONS, 'delete']
 
 export function agentName(agentId: string | undefined): string {
   return agentId === undefined ? ROOT : `${ROOT}/${agentId}`
@@ -73,18 +75,23 @@ export function integer(value: unknown, fallback: number, max: number, min = 1):
 const RESULT_LIMIT = 32_000
 
 /**
- * Runs one action on one agent's notes. Required fields are present (the caller checks them) and
- * path fields arrive resolved relative to `agent`, whose `<agent>/notes/` prefixes every path shown.
- * Returns the action's JSON payload, and for a write the note the caller must persist.
+ * Runs one action on a set of notes. Required fields are present (the caller checks them) and path fields
+ * arrive resolved relative to the set, whose `root` leads every path shown: one agent's `<agent>/notes/`, or
+ * nothing for notes of several agents keyed by their full paths. Returns the action's JSON payload, and for a
+ * write the note the caller must persist, for a delete the path it must remove.
  */
 export function useNotes(
   notes: ReadonlyMap<string, Note>,
   params: Record<string, unknown>,
   now: number,
-  agent: string,
-): { payload: Record<string, unknown>; write?: Note } {
-  const root = notesPrefix(agent)
+  root: string,
+): { payload: Record<string, unknown>; write?: Note; remove?: string } {
   const action = params['action']
+  if (action === 'delete') {
+    const path = String(params['path'])
+    if (!notes.has(path)) throw new Error(`No note at ${root + path}. List notes to find its path.`)
+    return { payload: { path: root + path, deleted: true }, remove: path }
+  }
   if (WRITE_ACTIONS.includes(action)) {
     const path = String(params['path'])
     const previous = notes.get(path)
@@ -126,8 +133,8 @@ export function useNotes(
     }
   }
   if (action === 'list') {
-    const prefix = String(params['path'] ?? '')
-    const files = [...notes.values()].filter((note) => note.path.startsWith(prefix))
+    const under = String(params['path'] ?? '')
+    const files = [...notes.values()].filter((note) => note.path.startsWith(under))
     const by = params['file_order_by']
     files.sort((a, b) =>
       by === 'created_at'
@@ -149,8 +156,8 @@ export function useNotes(
   }
   // search
   const query = String(params['query']).toLowerCase()
-  const prefix = String(params['path'] ?? '')
-  const files = [...notes.values()].filter((note) => note.path.startsWith(prefix))
+  const under = String(params['path'] ?? '')
+  const files = [...notes.values()].filter((note) => note.path.startsWith(under))
   if (params['recent_file_first'] === true) files.sort((a, b) => b.updatedAt - a.updatedAt)
   const found: { path: string; matches: { line: number; text: string }[]; truncated: boolean }[] = []
   let chars = 0
