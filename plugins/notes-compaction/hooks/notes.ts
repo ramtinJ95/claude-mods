@@ -148,7 +148,7 @@ export function useNotes(
     }
   }
   // search
-  const query = String(params['query'])
+  const query = String(params['query']).toLowerCase()
   const prefix = String(params['path'] ?? '')
   const files = [...notes.values()].filter((note) => note.path.startsWith(prefix))
   if (params['recent_file_first'] === true) files.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -158,7 +158,7 @@ export function useNotes(
   for (const note of files) {
     const all = note.text
       .split('\n')
-      .flatMap((line, i) => (line.includes(query) ? [{ line: i + 1, text: line.slice(0, 1000) }] : []))
+      .flatMap((line, i) => (line.toLowerCase().includes(query) ? [{ line: i + 1, text: line.slice(0, 1000) }] : []))
     if (!all.length) continue
     const matches = all.slice(0, integer(params['max_matches_per_file'], 10, 100))
     const size = JSON.stringify(matches).length

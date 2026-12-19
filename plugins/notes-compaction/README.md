@@ -12,12 +12,12 @@ Ported from [pi-notes-compaction](https://github.com/IgorWarzocha/howaboua-pi-st
 
 ## What the agent gets
 
-- `notes`: `list`, `read`, `search`, `write` and `append` on virtual paths. `write` replaces; `append` adds. One `path` names the file to read, write or append to, and the prefix to list or search under.
-- `new_context`: accepted only when the tool calls just before it, in the same batch or the one before, saved a note and no notes write among them failed, so a new window never starts from stale notes. It ends the turn once its tool batch has run, then opens a new context window with the agent name, window IDs and recent note paths, and tells the agent to continue. A write that fails later in that batch withdraws the request.
-- `history`: lists, searches and reads earlier windows of this session, or a subagent's transcript (`list_windows`, `list`, `read`, `search`; a query alone searches). Loaded on demand.
+- `notes`: `list`, `read`, `search`, `write` and `append` on virtual paths. `write` replaces; `append` adds. One `path` names the file to read, write or append to, and the prefix to list or search under. Search ignores case.
+- `new_context`: accepted only when the tool calls just before it, in the same batch or the one before, saved a note and no notes write among them failed, so a new window never starts from stale notes. It ends the turn once its tool batch has run, then opens a new context window with the agent name, window IDs and recent note paths, and tells the agent to continue. A write that fails later in that batch withdraws the request. With task-completion rollover on (see Management), `new_context({resume: false})` lets the agent finish its reply first; the new window then waits for your next prompt.
+- `history`: lists, searches and reads earlier windows of this session, or a subagent's transcript (`list_windows`, `list`, `read`, `search`; a query alone searches, ignoring case, and `read` needs only the item's ID). Loaded on demand.
 - `get_context_remaining`: remaining tokens in the current window. Loaded on demand.
 
-Tool calls with no arguments return help. The action and argument names from before 0.3.0 (`write_file`, `read_item`, `prefix`, `max_results` and the like) are still accepted, so a session that was running during the upgrade keeps working. The `notes` tool's description explains how to keep checkpoints, so a fresh session needs no extra instructions.
+Tool calls with no arguments return help. The action and argument names from before 0.3.0 (`write_file`, `read_item`, `prefix`, `max_results` and the like) are still accepted, so a session that was running during the upgrade keeps working, as is `content` for a note's `text`. The `notes` tool's description explains how to keep checkpoints, so a fresh session needs no extra instructions.
 
 ## Agents
 
@@ -50,6 +50,7 @@ According to Claude Code's setting descriptions, an administrator can restore th
 `/notes` opens a panel with continuity status and storage counts. Changes save immediately; with the panel focused (ctrl+x tab), the bracketed letters press its buttons.
 
 - **Normal compaction before new windows** (`n`): off by default. On, each new window keeps Claude Code's summary ahead of the window message, and `/compact` is Claude Code's own.
+- **Task-completion rollover** (`t`): off by default. On, `new_context` takes `resume: false`, which the agent uses once your whole request is done: it finishes its reply and the fresh window waits for you, so a follow-up about that work starts from the notes, not the conversation. An interrupted or failed turn cancels it.
 - **Prune missing sessions** (`p`, then `y` to confirm): removes stored notes and fork records of sessions whose Claude Code transcript no longer exists, and subagent notes no remaining session names. The active session stays. Uses the `rm` command.
 
 ## Sessions and storage

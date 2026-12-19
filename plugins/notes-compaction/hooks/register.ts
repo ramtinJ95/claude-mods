@@ -58,7 +58,7 @@ const ACTIONS: Record<Namespace, Record<string, ActionSpec>> = {
     },
     read: {
       fields: ['agent_name', 'window_id', 'item_id', 'offset_chars', 'limit_chars'],
-      required: ['window_id', 'item_id'],
+      required: ['item_id'],
     },
     search: {
       fields: ['agent_name', 'window_id', 'role', 'tool_name', 'query', 'limit', 'recent_first'],
@@ -68,7 +68,8 @@ const ACTIONS: Record<Namespace, Record<string, ActionSpec>> = {
 }
 /**
  * Names from before 0.3.0, still accepted: Claude Code hands a call to the hook without checking it against the
- * schema, and sessions in flight and copied transcripts carry these. Schemas and help show only the current names.
+ * schema, and sessions in flight and copied transcripts carry these. `content` is what Pi's notes call `text`, and
+ * what a model that knows them sends. Schemas and help show only the current names.
  */
 const EARLIER: Record<Namespace, { actions: Record<string, string>; fields: Record<string, string> }> = {
   notes: {
@@ -79,7 +80,7 @@ const EARLIER: Record<Namespace, { actions: Record<string, string>; fields: Reco
       append_to_file: 'append',
       write_file: 'write',
     },
-    fields: { prefix: 'path', path_prefix: 'path', max_results: 'limit', max_files: 'limit' },
+    fields: { prefix: 'path', path_prefix: 'path', max_results: 'limit', max_files: 'limit', content: 'text' },
   },
   history: { actions: { list_items: 'list', read_item: 'read', search_contents: 'search' }, fields: {} },
 }
@@ -124,6 +125,24 @@ const HISTORY_SCHEMA = {
   additionalProperties: false,
 }
 const EMPTY_SCHEMA = { type: 'object', properties: {}, additionalProperties: false }
+/** new_context takes `resume` only while the /notes setting allows a window that waits for the user. */
+const WAITING_SCHEMA = {
+  type: 'object',
+  properties: {
+    resume: {
+      type: 'boolean',
+      description:
+        "False: the user's whole request is done; finish your reply, and the fresh window waits for them. True (default): continue at once",
+    },
+  },
+  additionalProperties: false,
+}
+const newContextTool = (waits: boolean) => ({
+  name: 'new_context',
+  description: 'Start fresh from saved notes; recover earlier conversation through history',
+  inputSchema: waits ? WAITING_SCHEMA : EMPTY_SCHEMA,
+  isDeferred: false,
+})
 const TOOLS = [
   {
     name: 'notes',
@@ -137,12 +156,6 @@ const TOOLS = [
     description: "Search earlier conversation, don't browse it. Pass returned IDs unchanged. Call with no arguments for help.",
     inputSchema: HISTORY_SCHEMA,
     isDeferred: true,
-  },
-  {
-    name: 'new_context',
-    description: 'Start fresh from saved notes; recover earlier conversation through history',
-    inputSchema: EMPTY_SCHEMA,
-    isDeferred: false,
   },
   { name: 'get_context_remaining', description: 'Remaining context tokens', inputSchema: EMPTY_SCHEMA, isDeferred: true },
 ]
@@ -190,7 +203,7 @@ function relevant(namespace: Namespace, params: Record<string, unknown>) {
     throw new Error(
       `${namespace} ${String(params['action'])} requires ${missing.join(' and ')}` +
         (namespace === 'history' && params['action'] === 'read'
-          ? '. Copy window_id and item_id from the same search or list result'
+          ? '. Copy it from a search or list result'
           : ''),
     )
   const scoped = Object.fromEntries(
@@ -217,6 +230,7 @@ const CHECKPOINT_FIRST = 'Saving a notes checkpoint first. The new window opens 
 const ROLLOVER_FAILED = 'Context rollover failed. The existing context remains.'
 const NOTE_FIRST = 'Save your progress with notes, wait for the write to succeed, then call new_context next.'
 const ROLLOVER_WITHDRAWN = 'The requested new window will not open. Save again, then call new_context.'
+const WAITING_OFF = 'Rollover without continuation is off here. Continue in this window, or omit resume to continue in a new one.'
 
 const CHECKPOINT_PROMPT =
   '<context_window_reminder>\nContext checkpoint requested. Save the current state with notes, then finish your response. The new window opens after this turn. Do not call new_context. If saving fails, report the failure without rolling over.\n</context_window_reminder>'
@@ -256,10 +270,11 @@ let turn: { id: string; group: CallGroup; previous?: CallGroup; written?: CallGr
 let freshWindowId: string | undefined
 /**
  * At most one rollover at a time: requested by new_context, a checkpoint (/compact or idle compaction), or the
- * /compact opening it. Each carries how its window opens: only /compact's waits for the user, as Claude Code's does.
+ * /compact opening it. Each carries how its window opens: /compact's waits for the user, as Claude Code's does,
+ * and so does one new_context asked for with `resume: false`.
  */
 let pending:
-  | { kind: 'requested' }
+  | { kind: 'requested'; opening: 'continue' | 'wait' }
   | { kind: 'checkpoint'; windowId: string; opening: Opening }
   | { kind: 'rolling'; opening: Opening; answered: boolean }
   | undefined
@@ -286,6 +301,8 @@ let compactThreshold: number | undefined
 let notesQueue: Promise<unknown> = Promise.resolve()
 /** The /notes setting: run Claude Code's summary before each new window, as Pi's normal compaction does. */
 let normalCompaction = false
+/** The /notes setting: new_context may take `resume: false`, for a window that waits for the user once the task is done. */
+let taskCompletionRollover = false
 /**
  * Whether our session.compact hook answers (`hooked`) or Claude Code skips it (`blocked`), as the last rollover or
  * compaction found; unknown until then, and treated as possibly blocked. Kept in the store, so where the hook
@@ -710,10 +727,21 @@ async function refreshPanel($: EngineInterface) {
   })
 }
 
+async function saveSettings($: EngineInterface) {
+  await $.store.set('settings', { normalCompaction, taskCompletionRollover })
+  showPanel($, { message: undefined })
+}
+
 async function toggleNormalCompaction($: EngineInterface) {
   normalCompaction = !normalCompaction
-  await $.store.set('settings', { normalCompaction })
-  showPanel($, { message: undefined })
+  await saveSettings($)
+}
+
+/** The tool's schema follows the setting, so the model sees `resume` only where it works; a tool registered again is replaced. */
+async function toggleTaskCompletionRollover($: EngineInterface) {
+  taskCompletionRollover = !taskCompletionRollover
+  await $.tool.register(newContextTool(taskCompletionRollover))
+  await saveSettings($)
 }
 
 /** A session this recently active stays: one that saves no transcript may still be running. */
@@ -801,9 +829,11 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     const [settings, found] = await Promise.all([$.store.get('settings'), $.store.get('compaction')])
-    normalCompaction = (settings as { normalCompaction?: boolean } | undefined)?.normalCompaction === true
+    const saved = settings as { normalCompaction?: boolean; taskCompletionRollover?: boolean } | undefined
+    normalCompaction = saved?.normalCompaction === true
+    taskCompletionRollover = saved?.taskCompletionRollover === true
     compaction = found as typeof compaction
-    for (const tool of TOOLS) await $.tool.register(tool)
+    for (const tool of [...TOOLS, newContextTool(taskCompletionRollover)]) await $.tool.register(tool)
     await $.command.register({ name: 'notes', description: 'Notes continuity status and settings' })
     return started
   })
@@ -832,6 +862,7 @@ export const register: Register = (on) => {
   // After new_context, the turn ends at its next model request, once the whole tool batch ran,
   // as Pi's new_context ends the run; the rollover then follows the turn's completion.
   // A note that failed later in that batch withdrew the request, so the turn goes on and the model sees the error.
+  // Asked for with `resume: false`, the turn runs to its own end instead: the model still owes the user its reply.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       batchChars = 0
@@ -841,7 +872,7 @@ export const register: Register = (on) => {
         turn.group = newGroup()
       }
     }
-    if (e.agentId !== undefined || pending?.kind !== 'requested') return yield* next(e)
+    if (e.agentId !== undefined || pending?.kind !== 'requested' || pending.opening === 'wait') return yield* next(e)
     const answer = 'Starting a new context window.'
     yield { kind: 'text', index: 0, text: answer }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
@@ -886,7 +917,8 @@ export const register: Register = (on) => {
     } else if (was?.kind === 'requested') {
       pending = undefined
       if (e.isAborted) $.ui.toast('Rollover cancelled by the interruption. The old context remains.')
-      else roll($, 'continue')
+      else if (e.reason !== 'answer') $.ui.toast('Rollover cancelled: the turn did not finish. The old context remains.')
+      else roll($, was.opening)
     }
     armIdleRollover($)
     return completed
@@ -944,6 +976,10 @@ export const register: Register = (on) => {
 
   on('tool.call', { tool: 'mcp__notes-compaction__new_context' }, async ($, e) => {
     if (e.agentId !== undefined) return { deny: 'Only the main conversation can start a new context window.' }
+    // Off the schema (the setting is off), a model sends the boolean as a string.
+    const { resume } = e as { resume?: unknown }
+    const waits = resume === false || resume === 'false'
+    if (waits && !taskCompletionRollover) return { deny: WAITING_OFF }
     if (pending)
       return result({
         started: false,
@@ -953,12 +989,13 @@ export const register: Register = (on) => {
     await notesQueue
     // The other calls of its own batch decide, or when it came alone, the batch before.
     if (!savedIn(turn?.group.calls ? turn.group : turn?.previous)) return { deny: NOTE_FIRST }
-    pending = { kind: 'requested' }
+    pending = { kind: 'requested', opening: waits ? 'wait' : 'continue' }
+    const how = normalCompaction ? 'Normal compaction will run before the new window opens' : undefined
     return result({
       started: true,
-      message: normalCompaction
-        ? 'Normal compaction will run before the new window opens'
-        : 'A new window will continue from your notes after this turn',
+      message: waits
+        ? `${how ?? 'A new window will open from your notes after this turn'}. It waits for the user: finish your reply`
+        : (how ?? 'A new window will continue from your notes after this turn'),
     })
   })
 
@@ -1011,6 +1048,11 @@ export const register: Register = (on) => {
         Button,
         { key: 'normal', hotkey: 'n', onPress: () => void toggleNormalCompaction($) },
         `Normal compaction before new windows: ${normalCompaction ? 'on' : 'off'}`,
+      ),
+      h(
+        Button,
+        { key: 'waits', hotkey: 't', onPress: () => void toggleTaskCompletionRollover($) },
+        `Task-completion rollover: ${taskCompletionRollover ? 'on' : 'off'}`,
       ),
       prune,
       panel.confirmPrune &&
