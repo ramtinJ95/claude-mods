@@ -110,6 +110,9 @@ export function parseRequest(input: Record<string, unknown>): AgentsRequest {
       ([key, value]) => !RESERVED.has(key) && value !== undefined && !(key === 'machine' && value === 'local'),
     ),
   )
+  // No action means help, whose own fields list an agent's commands; anything else was meant for another action.
+  if (request['action'] === undefined && Object.keys(request).some(key => !FIELDS.help.includes(key)))
+    throw new Error('action is required: "assign" gives an agent a task and reports its result, "send" only delivers input; {} returns help')
   const action = request['action'] ?? 'help'
   if (typeof action !== 'string' || !(ACTIONS as readonly string[]).includes(action))
     throw new Error(`action must be one of: ${ACTIONS.join(', ')}`)

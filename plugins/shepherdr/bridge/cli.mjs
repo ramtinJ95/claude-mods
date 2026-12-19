@@ -279,7 +279,7 @@ const MACHINE_OPS = {
 			const view = await worker.view(agent);
 			return {
 				agent: agentSummary(agent),
-				...(view.assistant ? { reply: view.assistant.text } : {}),
+				...(view.assistant?.text ? { reply: view.assistant.text } : {}),
 				...(view.ask ? { ask: view.ask } : {}),
 			};
 		}

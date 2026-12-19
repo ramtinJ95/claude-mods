@@ -71,8 +71,13 @@ type Report = {
   record: Watched
   status: 'done' | 'failed' | 'question' | 'blocked' | 'interrupted' | 'closed'
   reply?: string
+  /** How the worker's last message ended, when its transcript says: `stop` is a normal end. */
+  stopReason?: string
   ask?: Ask
 }
+
+/** Closes a report of a reply that ended normally; drawn rows leave it out. */
+export const FOLLOW_UP = 'If something that matters is still unclear, assign this agent a follow-up.'
 
 /** One machine's watcher: the targets it covers and how to stop it. */
 type Watcher = { key: string; stop?: () => void; error?: string }
@@ -95,10 +100,14 @@ function questionHint(ask: Ask | undefined): string {
   return 'The worker waits. Answer with answer and this ask_id, asking the user first when the choice is theirs, or let them answer in its pane.'
 }
 
-function bodyFor({ record, status, reply, ask }: Report): string[] {
+function bodyFor({ record, status, reply, stopReason, ask }: Report): string[] {
   switch (status) {
-    case 'done':
-      return [reply || 'Finished without a reply.']
+    case 'done': {
+      // Pi says how the message ended: aborted by its user, or cut at a length limit.
+      const early = stopReason !== undefined && stopReason !== 'stop'
+      if (!reply) return [early ? `Its turn ended early (${stopReason}) without a reply.` : 'Finished without a reply.']
+      return [reply, early ? `Its turn ended early (${stopReason}); the reply may be incomplete.` : FOLLOW_UP]
+    }
     case 'failed':
       return [
         reply || 'The worker stopped with an error.',
@@ -593,10 +602,13 @@ export class Fleet {
         if (!force && result.inputId === record.seenInputId) break
         record.seenInputId = result.inputId ?? null
         record.blockedReported = false
+        // A turn nobody is owed that ended without a word, such as one spent on a notice, is no news.
+        if (!force && !record.task && !result.reply?.text.trim() && result.reply?.stopReason !== 'error') break
         report = {
           record: { ...record },
           status: result.reply?.stopReason === 'error' ? 'failed' : 'done',
-          ...(result.reply?.text ? { reply: result.reply.text } : {}),
+          ...(result.reply?.text.trim() ? { reply: result.reply.text } : {}),
+          ...(result.reply?.stopReason ? { stopReason: result.reply.stopReason } : {}),
         }
         delete record.task
         break

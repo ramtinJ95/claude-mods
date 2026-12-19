@@ -32,6 +32,7 @@ Preconditions:
 
 - **Status, empty.** Run `$V type "$RUN" /shepherdr`, `$V wait "$RUN" "Orchestration:"`, `$V snap "$RUN" shepherdr-status-01`. The row reads `Shepherdr watches no agents.`, lists saved machines (if any) and `Orchestration: off`.
 - **Help.** Run `$V prompt "$RUN" "Call the agents tool with {} and list the profile names it returns, comma separated."`. The reply includes `claude-general`, `claude-explorer` and `claude-reviewer` (or your own profiles from `$XDG_CONFIG_HOME/claude-shepherdr/profiles`).
+- **Missing action.** Run `$V prompt "$RUN" "Call the agents tool once with exactly {\"target\":\"nobody\",\"message\":\"hi\"} and no action field; do not retry. Reply with exactly the error text."`. The error starts `action is required` and names `assign` and `send`.
 - **Spawn a Claude worker.** Run `$V prompt "$RUN" "Use the agents tool to spawn agent_type claude-explorer with placement new_tab, label 'verify worker', cwd set to the current directory, and message 'Reply with the first line of notes.txt and nothing else.' with blocking true. Quote its reply, plus the worker's target."`, then `$V snap "$RUN" agents-spawn-claude-01`. A new terminal appears in Core, and the reply quotes `alpha` with the worker's target (a terminal address such as `t3b`) and `delivery: "session"` in the tool result.
 - **Second view.** Run `hc ls` from your own shell. The worker's terminal is listed with its name as a `claude-code` agent. Run `$V type "$RUN" /shepherdr` and `$V wait "$RUN" "Orchestration:"`. The worker is listed as watched with its status.
 - **Quit.** Run `$V prompt "$RUN" "Use the agents tool to send '/quit' to that worker."`. The worker's terminal closes; `hc get <target>` reads `finished`, or fails with `not_found` once Core has dropped it.
@@ -40,6 +41,9 @@ Preconditions:
 - **Proof.** Run `$V snap "$RUN" shepherdr-orchestrate-01`, close any worker terminal still open (`hc kill <target>`, then `hc rm <target>`), then `$V cleanup "$RUN"`. `.verify/$RUN/transcript.jsonl` holds the spawn call and its result, and `data/claude-shepherdr/sessions/<session>.json` the watch state.
 
 ## Gotchas
+
+- A `done` report whose reply ended normally closes with `If something that matters is still unclear, assign this agent a follow-up.`; assert it in `transcript.jsonl`, since drawn rows leave it out.
+- A watched agent that owes no task and ends a turn without text is not reported, but that needs a Pi worker: Claude Code tells a model whose turn had no visible output to continue, so a Claude worker always replies.
 
 - Workers are outside the run's terminal. `cleanup` does not close them, only lists the ones left; close each by the target the spawn reported, never by name or process.
 - A spawned Claude worker loads your installed shepherdr, not the development build. To verify the worker side (`AskUserQuestion` answering), give it the dev build through a temporary Claude profile in `$XDG_CONFIG_HOME/claude-shepherdr/profiles` whose `claude_args` pass `--plugin-dir <repo>/plugins/shepherdr`, and remove that profile afterwards. A profile dir there replaces the bundled set while it exists.

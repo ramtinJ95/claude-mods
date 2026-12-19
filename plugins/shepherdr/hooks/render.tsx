@@ -3,6 +3,8 @@
 // rows only draw it. Each takes the surface's element table from the hook.
 import type { BoxProps, ElementConstructor, MarkdownProps, TextProps } from 'claude-code'
 
+import { FOLLOW_UP } from './fleet'
+
 export type Draw = {
   Box: ElementConstructor<BoxProps>
   Text: ElementConstructor<TextProps>
@@ -153,7 +155,8 @@ export function ReportRows(draw: Draw, reports: readonly Report[]) {
       {reports.map(report => {
         const lines = report.body.split('\n')
         const task = lines.find(line => line.startsWith('Task: '))
-        const rest = lines.filter(line => line !== task).join('\n').trim()
+        // The follow-up hint is for the model.
+        const rest = lines.filter(line => line !== task && line !== FOLLOW_UP).join('\n').trim()
         return (
           <Box flexDirection="column" marginBottom={reports.length > 1 ? 1 : 0}>
             <Text>

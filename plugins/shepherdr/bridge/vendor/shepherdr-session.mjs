@@ -29,7 +29,6 @@ function assistantFromMessage(id, message) {
 	const joined = textOf(message);
 	const stopReason =
 		typeof message.stopReason === "string" ? message.stopReason : undefined;
-	if (!joined && stopReason !== "error") return undefined;
 	return {
 		id,
 		text: joined,
@@ -192,6 +191,9 @@ function askResult(message) {
 async function sessionView(path, size) {
 	let targetId;
 	let assistant;
+	// The scan stops looking for a reply at the newest tool call, the newest
+	// message that says something or did not simply stop, and the latest input.
+	let assistantSeen = false;
 	let assistantDepth;
 	let ask;
 	// Every unanswered extension-published Ask by ID: an older one stays
@@ -297,9 +299,21 @@ async function sessionView(path, size) {
 				typeof (message.toolCallId ?? message.tool_call_id) === "string"
 			)
 				resolved.add(message.toolCallId ?? message.tool_call_id);
-			if (!assistant) {
-				assistant = assistantFromMessage(entry.id, message);
-				if (assistant) assistantDepth = currentDepth;
+			// As in pi-shepherdr: a tool call is not a reply, so text beside or
+			// before one never stands in for a final message that is empty, was
+			// aborted or is not written yet. An empty message that simply stopped
+			// (a turn spent on a notice) does not hide a reply just before it.
+			if (!assistantSeen && message.role === "assistant") {
+				if (message.stopReason === "toolUse") assistantSeen = true;
+				else {
+					const candidate = assistantFromMessage(entry.id, message);
+					const final = Boolean(candidate.text) || candidate.stopReason !== "stop";
+					if (!assistant || final) {
+						assistant = candidate;
+						assistantDepth = currentDepth;
+					}
+					assistantSeen = final;
+				}
 			}
 			if (!input) {
 				input = inputFromMessage(entry.id, message);
@@ -320,6 +334,7 @@ async function sessionView(path, size) {
 							!resolved.has(candidate.toolCallId),
 					);
 		}
+		if (input) assistantSeen = true;
 		if (typeof entry.parentId !== "string") return true;
 		targetId = entry.parentId;
 		return false;
