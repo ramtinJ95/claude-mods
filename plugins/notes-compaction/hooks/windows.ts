@@ -129,7 +129,7 @@ export const afterCompaction = (reminded: readonly string[]) => reminded.filter(
 
 /**
  * The nudge to roll over at the next task boundary, once `used` tokens pass `threshold`: sent once per window,
- * and not after its 85% reminder, which already asks for the rollover. `waits`: new_context takes resume: false.
+ * and not after its first rollover reminder, which already asks for it. `waits`: new_context takes resume: false.
  */
 export function taskBoundaryFor(
   state: SessionState,
@@ -144,14 +144,28 @@ export function taskBoundaryFor(
   return `<context_window_reminder>\nAbout ${tokenLabel(used)} of ${tokenLabel(limit)} context tokens are in use, and every turn pays for all of them. If your checkpoint is missing or stale, save it now. When you switch focus or finish the work, save notes and call new_context${waits ? ' (resume: false once the whole request is done)' : ''}.\n</context_window_reminder>`
 }
 
+/**
+ * Where the two rollover reminders go out, as percent of the limit: the pairs the /notes panel offers, the first
+ * the default. A later pair uses more of a large window and leaves less room before Claude Code's own compaction.
+ */
+export const REMINDER_POINTS: readonly (readonly [reminder: number, urgent: number])[] = [
+  [85, 90],
+  [90, 95],
+  [95, 98],
+]
+
 /** Both reminders went out in this window: nothing left to measure for. */
 export function remindersDone(state: SessionState): boolean {
   return state.reminded.includes(`${state.window.currentWindowId}:urgent`)
 }
 
-export function reminderFor(state: SessionState, percentUsed: number | undefined): string | undefined {
+export function reminderFor(
+  state: SessionState,
+  percentUsed: number | undefined,
+  [reminder, urgent]: readonly [number, number],
+): string | undefined {
   if (percentUsed === undefined) return
-  const kind = percentUsed >= 90 ? 'urgent' : percentUsed >= 85 ? 'reminder' : undefined
+  const kind = percentUsed >= urgent ? 'urgent' : percentUsed >= reminder ? 'reminder' : undefined
   const id = state.window.currentWindowId
   if (!kind || state.reminded.includes(`${id}:${kind}`)) return
   state.reminded.push(`${id}:reminder`)

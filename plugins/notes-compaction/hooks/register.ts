@@ -31,6 +31,7 @@ import {
   nextWindow,
   OPENING_PROMPTS,
   type Opening,
+  REMINDER_POINTS,
   reminderFor,
   remindersDone,
   type SessionState,
@@ -318,6 +319,8 @@ let normalCompaction = false
 let taskCompletionRollover = false
 /** The /notes setting: the context size, in tokens, past which the agent is nudged to roll over at its next task boundary; 0 is off. */
 let taskBoundaryReminder = 0
+/** The /notes setting: at what percent of the limit the two rollover reminders go out. */
+let reminderPoints = REMINDER_POINTS[0]!
 /**
  * The /notes setting: what a window opened by /compact or idle compaction carries of the conversation since the
  * last notes save. With it on, a window that holds a save rolls over at once, without a checkpoint turn first.
@@ -650,7 +653,7 @@ async function dueReminder($: EngineInterface, unsentChars: number, afterTools =
   if (remindersDone(state)) return
   const estimate = tokens === undefined ? undefined : tokens + unsentChars / CHARS_PER_TOKEN
   const reminder =
-    reminderFor(state, estimate === undefined || limit <= 0 ? undefined : (100 * estimate) / limit) ??
+    reminderFor(state, estimate === undefined || limit <= 0 ? undefined : (100 * estimate) / limit, reminderPoints) ??
     (afterTools && estimate !== undefined
       ? taskBoundaryFor(state, estimate, limit, taskBoundaryReminder, taskCompletionRollover)
       : undefined)
@@ -800,14 +803,20 @@ async function refreshPanel($: EngineInterface) {
     status: [
       `Continuity active · window ${state.window.windowNumber + 1} · ${notes} notes in this session`,
       ...(compaction === 'blocked' ? ['Claude Code keeps plugins out of compaction here: new windows start from a short summary'] : []),
-      `Reminders at 85% and 90% of ${limit} tokens (${compactThreshold ? 'the auto-compact threshold' : 'the model window'})`,
+      `Reminders measure against ${limit} tokens (${compactThreshold ? 'the auto-compact threshold' : 'the model window'})`,
       `${sessions} sessions · ${records} fork records`,
     ],
   })
 }
 
 async function saveSettings($: EngineInterface) {
-  await $.store.set('settings', { normalCompaction, taskCompletionRollover, taskBoundaryReminder, rolloverTail })
+  await $.store.set('settings', {
+    normalCompaction,
+    taskCompletionRollover,
+    taskBoundaryReminder,
+    rolloverTail,
+    reminderPoint: reminderPoints[0],
+  })
   showPanel($, { message: undefined })
 }
 
@@ -819,6 +828,11 @@ async function toggleNormalCompaction($: EngineInterface) {
 /** The next preset; a value from outside the presets goes back to off. */
 async function cycleTaskBoundaryReminder($: EngineInterface) {
   taskBoundaryReminder = TASK_BOUNDARY_PRESETS[TASK_BOUNDARY_PRESETS.indexOf(taskBoundaryReminder) + 1] ?? 0
+  await saveSettings($)
+}
+
+async function cycleReminderPoints($: EngineInterface) {
+  reminderPoints = REMINDER_POINTS[(REMINDER_POINTS.indexOf(reminderPoints) + 1) % REMINDER_POINTS.length]!
   await saveSettings($)
 }
 
@@ -920,12 +934,19 @@ export const register: Register = (on) => {
     const started = await next(e)
     const [settings, found] = await Promise.all([$.store.get('settings'), $.store.get('compaction')])
     const saved = settings as
-      | { normalCompaction?: boolean; taskCompletionRollover?: boolean; taskBoundaryReminder?: unknown; rolloverTail?: unknown }
+      | {
+          normalCompaction?: boolean
+          taskCompletionRollover?: boolean
+          taskBoundaryReminder?: unknown
+          rolloverTail?: unknown
+          reminderPoint?: unknown
+        }
       | undefined
     normalCompaction = saved?.normalCompaction === true
     taskCompletionRollover = saved?.taskCompletionRollover === true
     taskBoundaryReminder = integer(saved?.taskBoundaryReminder, 0, Number.MAX_SAFE_INTEGER, 0)
     rolloverTail = TAIL_MODES.find((mode) => mode === saved?.rolloverTail) ?? 'off'
+    reminderPoints = REMINDER_POINTS.find(([reminder]) => reminder === saved?.reminderPoint) ?? REMINDER_POINTS[0]!
     compaction = found as typeof compaction
     for (const tool of [...TOOLS, newContextTool(taskCompletionRollover)]) await $.tool.register(tool)
     await $.command.register({ name: 'notes', description: 'Notes continuity status and settings' })
@@ -1149,6 +1170,11 @@ export const register: Register = (on) => {
         Button,
         { key: 'waits', hotkey: 't', onPress: () => void toggleTaskCompletionRollover($) },
         `Task-completion rollover: ${taskCompletionRollover ? 'on' : 'off'}`,
+      ),
+      h(
+        Button,
+        { key: 'reminders', hotkey: 'm', onPress: () => void cycleReminderPoints($) },
+        `Rollover reminders: at ${reminderPoints[0]}% and ${reminderPoints[1]}%`,
       ),
       h(
         Button,
