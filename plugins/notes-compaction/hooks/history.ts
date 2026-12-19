@@ -58,15 +58,22 @@ function answer(
   let windowId = first ? (first.repeated ? first.current : (first.previous ?? currentWindowId)) : currentWindowId
   const windows = new Map<string, HistoryItem[]>([[windowId, []]])
   const toolNames = new Map<string, string>()
+  // The rows a marker counts as carried are copies of the previous window's last rows, which stay filed there.
+  let copies = 0
   for (const [index, message] of messages.entries()) {
     const boundary = markers[index]
     if (boundary) {
+      copies = boundary.carried ?? 0
       windowId = boundary.current
       if (!windows.has(windowId)) windows.set(windowId, [])
       // A window that waited for the user carries its marker on their next prompt.
       const prompt = promptAfterMarker(message.text)
       if (prompt)
         windows.get(windowId)!.push({ window_id: windowId, item_id: stableId(`u-${hash(prompt)}`), role: 'user', content: prompt })
+      continue
+    }
+    if (copies) {
+      copies--
       continue
     }
     const items = windows.get(windowId)!

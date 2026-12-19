@@ -47,6 +47,8 @@ const CURRENT = 'Current context window id: '
 const PREVIOUS = 'Previous context window id: '
 /** Marks a window's marker repeated after Claude Code's own compaction, as opposed to a window boundary. */
 const RECOVERY = 'If no checkpoint is available, use history to recover missing context.'
+/** Counts the messages after a window's marker that repeat the end of the previous window (the rollover tail). */
+const CARRIED = 'Messages after this one, carried over from the previous window since its last notes save: '
 
 export function newState(): SessionState {
   const id = crypto.randomUUID()
@@ -62,12 +64,22 @@ export function nextWindow(current: WindowIdentity): WindowIdentity {
   }
 }
 
-/** `repeated` is the marker put back after Claude Code compacted the window on its own: it adds where to look when no checkpoint covers the work. */
-export function windowText(agent: string, ids: WindowIdentity, recentNotes: readonly string[], repeated = false): string {
+/**
+ * `repeated` is the marker put back after Claude Code compacted the window on its own: it adds where to look when no
+ * checkpoint covers the work. `carried` is the rollover tail that follows a new window's marker: how many messages,
+ * and whether they are replies without their tool calls.
+ */
+export function windowText(
+  agent: string,
+  ids: WindowIdentity,
+  recentNotes: readonly string[],
+  { repeated = false, carried }: { repeated?: boolean; carried?: { count: number; textOnly: boolean } } = {},
+): string {
   const lines = [`Agent name: ${agent}`, `${FIRST}${ids.firstWindowId}`, `${CURRENT}${ids.currentWindowId}`]
   if (ids.previousWindowId) lines.push(`${PREVIOUS}${ids.previousWindowId}`)
   if (recentNotes.length) lines.push(`Recent notes (read them with the notes tool): ${recentNotes.join(', ')}`)
   if (repeated) lines.push(RECOVERY)
+  if (carried?.count) lines.push(`${CARRIED}${carried.count}${carried.textOnly ? ', without their tool calls (history has them)' : ''}`)
   return `${WINDOW_OPEN}\n${lines.join('\n')}\n${WINDOW_CLOSE}`
 }
 
@@ -82,7 +94,7 @@ export function promptAfterMarker(text: string): string | undefined {
 export function windowMarker(message: {
   role: string
   text: string
-}): { first?: string; current: string; previous?: string; repeated?: true } | undefined {
+}): { first?: string; current: string; previous?: string; repeated?: true; carried?: number } | undefined {
   if (message.role !== 'user') return
   const { text } = message
   const open = `${WINDOW_OPEN}\n`
@@ -96,7 +108,14 @@ export function windowMarker(message: {
       .trim()
   const current = field(CURRENT)
   if (!current) return
-  return { first: field(FIRST), current, previous: field(PREVIOUS), ...(lines.includes(RECOVERY) ? { repeated: true as const } : {}) }
+  const carried = Number.parseInt(field(CARRIED) ?? '', 10)
+  return {
+    first: field(FIRST),
+    current,
+    previous: field(PREVIOUS),
+    ...(lines.includes(RECOVERY) ? { repeated: true as const } : {}),
+    ...(carried > 0 ? { carried } : {}),
+  }
 }
 
 /** Token counts the /notes panel offers for the task-boundary reminder; 0 is off. */
