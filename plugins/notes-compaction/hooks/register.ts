@@ -23,6 +23,7 @@ import {
   useNotes,
   WRITE_ACTIONS,
 } from './notes.ts'
+import { savedCut, TAIL_MODES, type TailMode, tailOf } from './tail.ts'
 import {
   afterCompaction,
   GUIDANCE,
@@ -94,6 +95,9 @@ const EARLIER: Record<Namespace, { actions: Record<string, string>; fields: Reco
 }
 const currentAction = (namespace: Namespace, action: unknown) =>
   typeof action === 'string' ? (EARLIER[namespace].actions[action] ?? action) : action
+/** A notes save that succeeded, as the transcript shows the call. */
+const isSave = (use: SessionMessage['toolUses'][number]) =>
+  use.tool === NOTES_TOOL && !use.isError && WRITE_ACTIONS.includes(currentAction('notes', use.input['action']))
 const actionNames = (namespace: Namespace) => ['help', ...Object.keys(ACTIONS[namespace])]
 const STRING = { type: 'string' }
 const POSITIVE = { type: 'integer', minimum: 1 }
@@ -279,12 +283,13 @@ let freshWindowId: string | undefined
 /**
  * At most one rollover at a time: requested by new_context, a checkpoint (/compact or idle compaction), or the
  * /compact opening it. Each carries how its window opens: /compact's waits for the user, as Claude Code's does,
- * and so does one new_context asked for with `resume: false`.
+ * and so does one new_context asked for with `resume: false`. `tail`: the window may carry the rollover tail,
+ * which new_context's never does.
  */
 let pending:
   | { kind: 'requested'; opening: 'continue' | 'wait' }
   | { kind: 'checkpoint'; windowId: string; opening: Opening }
-  | { kind: 'rolling'; opening: Opening; answered: boolean }
+  | { kind: 'rolling'; opening: Opening; tail: boolean; answered: boolean }
   | undefined
 /** The context whose idle compaction already asked for a checkpoint; a later one there stays Claude Code's own. */
 let idleCheckpointWindowId: string | undefined
@@ -313,6 +318,11 @@ let normalCompaction = false
 let taskCompletionRollover = false
 /** The /notes setting: the context size, in tokens, past which the agent is nudged to roll over at its next task boundary; 0 is off. */
 let taskBoundaryReminder = 0
+/**
+ * The /notes setting: what a window opened by /compact or idle compaction carries of the conversation since the
+ * last notes save. With it on, a window that holds a save rolls over at once, without a checkpoint turn first.
+ */
+let rolloverTail: TailMode = 'off'
 /**
  * Whether our session.compact hook answers (`hooked`) or Claude Code skips it (`blocked`), as the last rollover or
  * compaction found; unknown until then, and treated as possibly blocked. Kept in the store, so where the hook
@@ -475,21 +485,30 @@ async function isSessionAgent($: EngineInterface, self: string, agent: string): 
 /**
  * The window's opening message, after `kept` (normal compaction's summary, or nothing for a
  * notes-only window); the conversation continues once it stands, unless it waits for the user.
+ * `tail` follows the marker, so its rows belong to the new window and end right before the next prompt.
  */
-async function openWindow($: EngineInterface, kept: readonly SessionMessage[], opening: Opening): Promise<SessionCompacted> {
-  const marker = await advanceWindow($)
+async function openWindow(
+  $: EngineInterface,
+  kept: readonly SessionMessage[],
+  opening: Opening,
+  tail: readonly SessionMessage[] = [],
+): Promise<SessionCompacted> {
+  const marker = await advanceWindow($, tail.length)
   if (opening !== 'wait') $.clock.after(100, () => $.prompt.submit({ text: OPENING_PROMPTS[opening] }))
   return {
     messages: [
       ...kept,
       { role: 'user', text: marker, toolUses: [] },
-      { role: 'assistant', text: 'New context window opened.', toolUses: [] },
+      ...(tail.length ? tail : [{ role: 'assistant' as const, text: 'New context window opened.', toolUses: [] }]),
     ],
   }
 }
 
-/** Moves the session into its next window, whose reminders start over, and returns that window's marker. */
-async function advanceWindow($: EngineInterface): Promise<string> {
+/**
+ * Moves the session into its next window, whose reminders start over, and returns that window's marker,
+ * which counts the `carried` messages of a rollover tail.
+ */
+async function advanceWindow($: EngineInterface, carried = 0): Promise<string> {
   const { dir, state } = await session($)
   const ids = nextWindow(state.window)
   const recent = recentPaths(await readNotes($, rootNotesDir(dir)), ROOT)
@@ -497,15 +516,15 @@ async function advanceWindow($: EngineInterface): Promise<string> {
   state.reminded = []
   delete state.unsentMarker
   await saveState($, dir, state)
-  return windowText(ROOT, ids, recent)
+  return windowText(ROOT, ids, recent, { carried: { count: carried, textOnly: rolloverTail === 'conversation' } })
 }
 
 /**
  * Rollover runs between turns through /compact: the one route on which our session.compact hook answers.
  * Where Claude Code skips that hook, its own summary runs instead, guided to defer to the notes.
  */
-function roll($: EngineInterface, opening: Opening) {
-  const rolling = { kind: 'rolling' as const, opening, answered: false }
+function roll($: EngineInterface, opening: Opening, tail: boolean) {
+  const rolling = { kind: 'rolling' as const, opening, tail, answered: false }
   pending = rolling
   $.clock.after(100, async () => {
     try {
@@ -570,12 +589,21 @@ async function idleRollover($: EngineInterface) {
   const minTokens = Number.isFinite(configured) ? Math.max(IDLE_MIN_TOKENS_FLOOR, configured) : IDLE_MIN_TOKENS
   if (tokens === undefined || tokens < minTokens) return
   const windowId = (await session($)).state.window.currentWindowId
+  const carries = await carriesFromSave($)
   // A turn or /compact may have started while this read.
   if (!idle()) return
-  if (freshWindowId === windowId) return roll($, 'resume')
+  if (freshWindowId === windowId || carries) return roll($, 'resume', true)
   if (idleCheckpointWindowId === windowId) return
   idleCheckpointWindowId = windowId
   checkpoint($, windowId, '', 'resume')
+}
+
+/**
+ * A rollover now needs no checkpoint turn: a tail is chosen and the window holds a save for it to start from.
+ * Where Claude Code keeps plugins out of compaction, no tail can be carried.
+ */
+async function carriesFromSave($: EngineInterface): Promise<boolean> {
+  return rolloverTail !== 'off' && compaction !== 'blocked' && savedCut(await $.session.messages(), isSave) !== undefined
 }
 
 async function refreshThreshold($: EngineInterface) {
@@ -779,7 +807,7 @@ async function refreshPanel($: EngineInterface) {
 }
 
 async function saveSettings($: EngineInterface) {
-  await $.store.set('settings', { normalCompaction, taskCompletionRollover, taskBoundaryReminder })
+  await $.store.set('settings', { normalCompaction, taskCompletionRollover, taskBoundaryReminder, rolloverTail })
   showPanel($, { message: undefined })
 }
 
@@ -791,6 +819,11 @@ async function toggleNormalCompaction($: EngineInterface) {
 /** The next preset; a value from outside the presets goes back to off. */
 async function cycleTaskBoundaryReminder($: EngineInterface) {
   taskBoundaryReminder = TASK_BOUNDARY_PRESETS[TASK_BOUNDARY_PRESETS.indexOf(taskBoundaryReminder) + 1] ?? 0
+  await saveSettings($)
+}
+
+async function cycleRolloverTail($: EngineInterface) {
+  rolloverTail = TAIL_MODES[(TAIL_MODES.indexOf(rolloverTail) + 1) % TAIL_MODES.length]!
   await saveSettings($)
 }
 
@@ -887,11 +920,12 @@ export const register: Register = (on) => {
     const started = await next(e)
     const [settings, found] = await Promise.all([$.store.get('settings'), $.store.get('compaction')])
     const saved = settings as
-      | { normalCompaction?: boolean; taskCompletionRollover?: boolean; taskBoundaryReminder?: unknown }
+      | { normalCompaction?: boolean; taskCompletionRollover?: boolean; taskBoundaryReminder?: unknown; rolloverTail?: unknown }
       | undefined
     normalCompaction = saved?.normalCompaction === true
     taskCompletionRollover = saved?.taskCompletionRollover === true
     taskBoundaryReminder = integer(saved?.taskBoundaryReminder, 0, Number.MAX_SAFE_INTEGER, 0)
+    rolloverTail = TAIL_MODES.find((mode) => mode === saved?.rolloverTail) ?? 'off'
     compaction = found as typeof compaction
     for (const tool of [...TOOLS, newContextTool(taskCompletionRollover)]) await $.tool.register(tool)
     await $.command.register({ name: 'notes', description: 'Notes continuity status and settings' })
@@ -969,7 +1003,7 @@ export const register: Register = (on) => {
     if (was?.kind === 'checkpoint') {
       pending = undefined
       if (e.isAborted || was.windowId !== windowId) $.ui.toast('Checkpoint cancelled. The old context remains.')
-      else if (fresh) roll($, was.opening)
+      else if (fresh) roll($, was.opening, true)
       else
         $.ui.toast(
           'Rollover did not start. No fresh note was saved in the completed checkpoint. The old context remains.',
@@ -978,7 +1012,7 @@ export const register: Register = (on) => {
       pending = undefined
       if (e.isAborted) $.ui.toast('Rollover cancelled by the interruption. The old context remains.')
       else if (e.reason !== 'answer') $.ui.toast('Rollover cancelled: the turn did not finish. The old context remains.')
-      else roll($, was.opening)
+      else roll($, was.opening, false)
     }
     armIdleRollover($)
     return completed
@@ -991,18 +1025,20 @@ export const register: Register = (on) => {
     if (compaction !== 'hooked') await setCompaction($, 'hooked')
     if (e.trigger === 'precompute') return next(e)
     if (pending?.kind === 'rolling') {
-      const { opening } = pending
+      const { opening, tail } = pending
       pending.answered = true
-      if (!normalCompaction) return openWindow($, [], opening)
+      if (!normalCompaction) return openWindow($, [], opening, tail ? tailOf(e.messages, rolloverTail, isSave) : [])
       const compacted = await next(e)
       return compacted.messages ? openWindow($, compacted.messages, opening) : compacted
     }
     // With normal compaction on, idle compaction is Claude Code's own, as in Pi. Otherwise it is handled as /compact
     // (the command.run hook): the prompt cache is still warm, so a checkpoint turn costs about what its summary would.
+    // With a rollover tail, a window that holds a save needs no checkpoint: the tail carries what followed it.
     if (e.trigger === 'auto' && turn === undefined && !normalCompaction) {
       if (pending) return { skip: PENDING }
       const windowId = (await session($)).state.window.currentWindowId
-      if (freshWindowId === windowId) return openWindow($, [], 'resume')
+      if (freshWindowId === windowId || (rolloverTail !== 'off' && savedCut(e.messages, isSave) !== undefined))
+        return openWindow($, [], 'resume', tailOf(e.messages, rolloverTail, isSave))
       if (idleCheckpointWindowId !== windowId) {
         idleCheckpointWindowId = windowId
         checkpoint($, windowId, '', 'resume')
@@ -1017,7 +1053,7 @@ export const register: Register = (on) => {
     const { dir, state } = await session($)
     state.reminded = afterCompaction(state.reminded)
     await saveState($, dir, state)
-    const marker = windowText(ROOT, state.window, recentPaths(await readNotes($, rootNotesDir(dir)), ROOT), true)
+    const marker = windowText(ROOT, state.window, recentPaths(await readNotes($, rootNotesDir(dir)), ROOT), { repeated: true })
     return { ...compacted, messages: [{ role: 'user', text: marker, toolUses: [] }, ...compacted.messages] }
   }).catch(async ($, e, next) => {
     // A called next replays what it settled to: a rejection there is Claude Code's own compaction failing.
@@ -1066,8 +1102,8 @@ export const register: Register = (on) => {
     if (pending) return { text: PENDING }
     const windowId = (await session($)).state.window.currentWindowId
     const instructions = e.args.trim()
-    if (!instructions && freshWindowId === windowId) {
-      roll($, 'wait')
+    if (!instructions && (freshWindowId === windowId || (await carriesFromSave($)))) {
+      roll($, 'wait', true)
       return { text: 'Opening a new window from your notes.' }
     }
     checkpoint($, windowId, instructions ? `\n\nCheckpoint guidance:\n${instructions}` : '', 'wait')
@@ -1118,6 +1154,11 @@ export const register: Register = (on) => {
         Button,
         { key: 'boundary', hotkey: 'b', onPress: () => void cycleTaskBoundaryReminder($) },
         `Task-boundary reminder: ${taskBoundaryReminder ? `at ${tokenLabel(taskBoundaryReminder)} tokens` : 'off'}`,
+      ),
+      h(
+        Button,
+        { key: 'tail', hotkey: 'r', onPress: () => void cycleRolloverTail($) },
+        `Rollover tail: ${rolloverTail}`,
       ),
       prune,
       panel.confirmPrune &&
