@@ -22,9 +22,9 @@ export interface SessionState {
 }
 
 export const GUIDANCE = `<context_window_guidance>
-Notes are recovery state, not a diary, kept in virtual storage, not on disk: reach them only through this tool. Keep one concise, authoritative note per task or topic at a stable relative path. Task checkpoints cover request, constraints, decisions, status and how it was verified, next steps and identifiers needed to act (history IDs too). Use write to replace stale state and mark completion. Link to existing notes instead of copying or summarising their contents. Recording isn't permission to implement.
+Notes are recovery state, not a diary, kept in virtual storage, not on disk: reach them only through this tool. Keep one concise, authoritative note per task or topic at a stable relative path. Task checkpoints cover request, constraints, decisions, status and how it was verified, next steps and identifiers needed to act (history IDs too); leave out harness and tool instructions and which skills you read. Use write to replace stale state and mark completion; append only while what is already there stays accurate. Link to existing notes instead of copying or summarising their contents. Recording isn't permission to implement.
 
-Near the end of a substantive turn, before replying, save the recovery state that changed. Skip routine turns and unchanged state, and don't save between ordinary tool calls. Reminders and handoffs still call for a save. Save immediately before new_context or a handoff and wait for success; include the checkpoint path in handoffs.
+At a milestone, when switching tasks and before a substantive reply, save the recovery state that changed. Skip routine turns and unchanged state, and don't save between ordinary tool calls. Reminders and handoffs still call for a save. Save immediately before new_context or a handoff and wait for success; include the checkpoint path in handoffs.
 
 After rollover, read the checkpoint, then only needed links, then find a few relevant user messages with history for intent and preferences: they are context, not new requests, and current instructions win. Read again the skills the current task needs: earlier skill reads don't carry into a new window. Don't reread notes still in context unless they may have changed. Use history for other missing details.
 </context_window_guidance>`
@@ -97,6 +97,32 @@ export function windowMarker(message: {
   const current = field(CURRENT)
   if (!current) return
   return { first: field(FIRST), current, previous: field(PREVIOUS), ...(lines.includes(RECOVERY) ? { repeated: true as const } : {}) }
+}
+
+/** Token counts the /notes panel offers for the task-boundary reminder; 0 is off. */
+export const TASK_BOUNDARY_PRESETS: readonly number[] = [0, 64_000, 128_000, 250_000, 500_000, 750_000]
+
+export const tokenLabel = (tokens: number) =>
+  tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M` : `${Math.round(tokens / 1000)}k`
+
+/** What Claude Code's own compaction of a window leaves of its reminders: the task-boundary one stays sent. */
+export const afterCompaction = (reminded: readonly string[]) => reminded.filter((entry) => entry.endsWith(':task-boundary'))
+
+/**
+ * The nudge to roll over at the next task boundary, once `used` tokens pass `threshold`: sent once per window,
+ * and not after its 85% reminder, which already asks for the rollover. `waits`: new_context takes resume: false.
+ */
+export function taskBoundaryFor(
+  state: SessionState,
+  used: number,
+  limit: number,
+  threshold: number,
+  waits: boolean,
+): string | undefined {
+  const id = state.window.currentWindowId
+  if (!threshold || used < threshold || state.reminded.some((entry) => entry.startsWith(`${id}:`))) return
+  state.reminded.push(`${id}:task-boundary`)
+  return `<context_window_reminder>\nAbout ${tokenLabel(used)} of ${tokenLabel(limit)} context tokens are in use, and every turn pays for all of them. If your checkpoint is missing or stale, save it now. When you switch focus or finish the work, save notes and call new_context${waits ? ' (resume: false once the whole request is done)' : ''}.\n</context_window_reminder>`
 }
 
 /** Both reminders went out in this window: nothing left to measure for. */

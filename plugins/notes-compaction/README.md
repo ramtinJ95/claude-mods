@@ -12,8 +12,8 @@ Ported from [pi-notes-compaction](https://github.com/IgorWarzocha/howaboua-pi-st
 
 ## What the agent gets
 
-- `notes`: `list`, `read`, `search`, `write` and `append` on virtual paths. `write` replaces; `append` adds. One `path` names the file to read, write or append to, and the prefix to list or search under. Search ignores case.
-- `new_context`: accepted only when the tool calls just before it, in the same batch or the one before, saved a note and no notes write among them failed, so a new window never starts from stale notes. It ends the turn once its tool batch has run, then opens a new context window with the agent name, window IDs and recent note paths, and tells the agent to continue. A write that fails later in that batch withdraws the request. With task-completion rollover on (see Management), `new_context({resume: false})` lets the agent finish its reply first; the new window then waits for your next prompt.
+- `notes`: `list`, `read`, `search`, `write`, `append` and `delete` on virtual paths. `write` replaces; `append` adds; `delete` removes a note for good. One `path` names the file to read, write, append to or delete, and the prefix to list or search under; without a path, `list` and `search` cover every agent of the session. Search ignores case.
+- `new_context`: accepted only when the tool calls just before it, in the same batch or the one before, saved a note (a delete is not a save) and no notes write among them failed, so a new window never starts from stale notes. It ends the turn once its tool batch has run, then opens a new context window with the agent name, window IDs and recent note paths, and tells the agent to continue. A write that fails later in that batch withdraws the request. With task-completion rollover on (see Management), `new_context({resume: false})` lets the agent finish its reply first; the new window then waits for your next prompt.
 - `history`: lists, searches and reads earlier windows of this session, or a subagent's transcript (`list_windows`, `list`, `read`, `search`; a query alone searches, ignoring case, and `read` needs only the item's ID). Loaded on demand.
 - `get_context_remaining`: remaining tokens in the current window. Loaded on demand.
 
@@ -21,13 +21,14 @@ Tool calls with no arguments return help. The action and argument names from bef
 
 ## Agents
 
-The main conversation is `/root`; a subagent is `/root/<agentId>`. Relative note paths belong to the calling agent. `<agent>/notes/<path>` reads another agent's notes in the same session, so a parent reads what its subagent saved and a subagent reads its parent's checkpoint. Writes stay in the caller's own notes. `history` takes the same names as `agent_name`. Only the main conversation starts new windows.
+The main conversation is `/root`; a subagent is `/root/<agentId>`. Relative note paths belong to the calling agent. `<agent>/notes/<path>` reads another agent's notes in the same session, so a parent reads what its subagent saved and a subagent reads its parent's checkpoint. Writes and deletes stay in the caller's own notes. `list` and `search` without a path show every agent's notes under these full paths, which is how a parent finds what its subagents saved. `history` takes the same names as `agent_name`. Only the main conversation starts new windows.
 
 ## Windows and compaction
 
 A new window replaces the conversation with one marker message; no summary is generated. The full transcript stays in the session, which `history` reads.
 
 - Reminders ride on tool results, or on your message when a turn starts, at 85% and 90% of the context Claude Code compacts at, once each per window. With an auto-compact window set (for example 400k), that is its threshold, so the checkpoint comes first; otherwise it is the model's window. Use counts the tool results of the current batch and the size of your message, so a run of large file reads or a large paste still triggers them. `get_context_remaining` measures against the same limit.
+- With a task-boundary reminder set (see Management), the agent is told once per window, on a tool result after the context passes that many tokens, to check its checkpoint and to start a new window when it switches focus or finishes the work. It is not repeated after the 85% reminder, which already asks for the rollover, or after Claude Code compacts the window.
 - Ask the agent for a new window in plain words; it saves a checkpoint and calls `new_context`.
 - `/compact` asks the agent to save a checkpoint, then opens a new window only if that turn completed with a saved note. If the latest turn already saved notes and no instructions were given, it opens the new window at once. Instructions after `/compact` become checkpoint guidance. Like Claude Code's own `/compact`, the new window waits for your next prompt.
 - Idle compaction, which Claude Code runs on a long conversation left idle until shortly before the prompt cache expires, opens a new window instead when the latest turn saved notes. Otherwise it asks the agent for a checkpoint and then opens one. That happens once per context: if the checkpoint fails, the next idle compaction is Claude Code's own. The agent ended its turn before going idle, perhaps short of your request, so the new window starts by asking it to continue from its checkpoint if your latest request is unfinished and needs nothing more from you, and otherwise to say in one line what it is waiting for. `"idleCompaction": false` in Claude Code's settings turns idle compaction off altogether.
@@ -51,12 +52,13 @@ According to Claude Code's setting descriptions, an administrator can restore th
 
 - **Normal compaction before new windows** (`n`): off by default. On, each new window keeps Claude Code's summary ahead of the window message, and `/compact` is Claude Code's own.
 - **Task-completion rollover** (`t`): off by default. On, `new_context` takes `resume: false`, which the agent uses once your whole request is done: it finishes its reply and the fresh window waits for you, so a follow-up about that work starts from the notes, not the conversation. An interrupted or failed turn cancels it.
+- **Task-boundary reminder** (`b`): off by default; each press moves to the next of 64k, 128k, 250k, 500k and 750k tokens, then back to off. Useful on a large window, where 85% comes long after turns have become expensive.
 - **Prune missing sessions** (`p`, then `y` to confirm): removes stored notes and fork records of sessions whose Claude Code transcript no longer exists, and subagent notes no remaining session names. The active session stays. Uses the `rm` command.
 
 ## Sessions and storage
 
 Notes belong to one session: resuming keeps them, `/clear` starts empty. A fork (`--fork-session`, `/branch`) starts with the notes as they stood at the fork point and continues the window chain; afterwards the fork and its parent write independently.
 
-Everything is plaintext JSON under `$XDG_DATA_HOME/claude-notes-compaction/`, defaulting to `~/.local/share`: `sessions/<session id>/` holds the main conversation's notes and window state, `agents/<agentId>/` a subagent's notes, and `revisions/` one record per write, which forks rebuild from.
+Everything is plaintext JSON under `$XDG_DATA_HOME/claude-notes-compaction/`, defaulting to `~/.local/share`: `sessions/<session id>/` holds the main conversation's notes and window state, `agents/<agentId>/` a subagent's notes, and `revisions/` one record per write or delete, which forks rebuild from.
 
 `history` reads the newest 4096 messages Claude Code keeps for the session and says so once a session is longer.
