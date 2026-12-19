@@ -108,7 +108,9 @@ function answer(
     }
   }
   if (action === 'read') {
-    const item = windows.get(String(params['window_id']))?.find((item) => item.item_id === params['item_id'])
+    // Without a window, the newest row under that ID: IDs repeat across windows only for rows of the same content.
+    const scope = params['window_id'] ? [windows.get(String(params['window_id'])) ?? []] : [...windows.values()].reverse()
+    const item = scope.flatMap((items) => items).find((item) => item.item_id === params['item_id'])
     if (!item) return { item: null }
     const offset = integer(params['offset_chars'], 0, item.content.length, 0)
     const limit = integer(params['limit_chars'], RESULT_LIMIT, RESULT_LIMIT)
@@ -123,7 +125,7 @@ function answer(
     }
   }
   // list or search
-  const query = String(params['query'])
+  const query = String(params['query']).toLowerCase()
   let items = [...windows.values()]
     .flat()
     .filter(
@@ -131,7 +133,7 @@ function answer(
         (!params['window_id'] || item.window_id === params['window_id']) &&
         (!params['role'] || item.role === params['role']) &&
         (!params['tool_name'] || item.tool_name === params['tool_name']) &&
-        (action !== 'search' || item.content.includes(query)),
+        (action !== 'search' || item.content.toLowerCase().includes(query)),
     )
   if (params['recent_first'] === true) items = items.reverse()
   const limit = integer(params['limit'], 10, 25)
