@@ -137,7 +137,7 @@ cmd_launch() {
 	local trusted=0 i
 	for i in $(seq 1 60); do
 		local s; s=$(screen 2>/dev/null || true)
-		if [ $trusted = 0 ] && grep -q 'Quick safety check' <<<"$s"; then
+		if [ $trusted = 0 ] && grep -qE 'Quick safety check|Trust this folder\?' <<<"$s"; then
 			# Only the scratch folder this launch just created is ever trusted.
 			grep -q "claude-mods-verify/$id/scratch" <<<"$s" || die "trust prompt for an unexpected folder; see $terminal"
 			hc keys "$terminal" down enter >/dev/null
