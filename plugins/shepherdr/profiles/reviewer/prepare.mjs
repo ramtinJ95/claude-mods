@@ -34,14 +34,21 @@ function gitStringOrUndefined(cwd, args) {
 	return result.code === 0 ? result.stdout : undefined;
 }
 
-function hasLocalBranch(cwd, branch) {
-	const result = runGit(cwd, [
-		"rev-parse",
-		"--verify",
-		"--quiet",
-		`refs/heads/${branch}`,
+/** The usual base branches this repository has, each with how it stands against the branch it tracks. */
+function readLocalBaseRefs(root) {
+	const output = gitString(root, [
+		"for-each-ref",
+		"--format=%(refname:short)\t%(upstream:trackshort)\t%(upstream)",
+		"refs/heads/dev",
+		"refs/heads/main",
+		"refs/heads/master",
 	]);
-	return result.code === 0 && Boolean(result.stdout);
+	const refs = new Map();
+	for (const line of output.split("\n")) {
+		const [name, tracking = "", upstream = ""] = line.split("\t");
+		if (name) refs.set(name, { tracking, upstream });
+	}
+	return refs;
 }
 
 function selectBaseBranch(current, branches) {
@@ -61,6 +68,24 @@ function selectBaseBranch(current, branches) {
 	if (current === "main" && branches.master) return "master";
 	if (current === "master" && branches.main) return "main";
 	return current;
+}
+
+/**
+ * The base picked when none was asked for. A local base branch strictly behind the branch it tracks stands in
+ * for that fetched branch, so commits that already landed there stay out of the review; one with commits of
+ * its own is used as it is.
+ */
+function automaticBaseRef(current, localRefs) {
+	const branch = selectBaseBranch(current, {
+		dev: localRefs.has("dev"),
+		main: localRefs.has("main"),
+		master: localRefs.has("master"),
+	});
+	if (!branch) return undefined;
+	const info = localRefs.get(branch);
+	return info?.tracking === "<" && info.upstream
+		? info.upstream
+		: `refs/heads/${branch}`;
 }
 
 function resolveBaseRef(cwd, branch) {
@@ -86,17 +111,11 @@ function resolveBaseRef(cwd, branch) {
 function collectReviewContext(cwd, requestedBase) {
 	const root = gitString(cwd, ["rev-parse", "--show-toplevel"]);
 	const current = gitString(root, ["branch", "--show-current"]);
-	const branches = {
-		dev: hasLocalBranch(root, "dev"),
-		main: hasLocalBranch(root, "main"),
-		master: hasLocalBranch(root, "master"),
-	};
-	const base = requestedBase ?? selectBaseBranch(current, branches);
 	const baseRef = requestedBase
 		? resolveBaseRef(root, requestedBase)
-		: base
-			? `refs/heads/${base}`
-			: undefined;
+		: automaticBaseRef(current, readLocalBaseRefs(root));
+	const base =
+		requestedBase ?? baseRef?.replace(/^refs\/(heads|remotes)\//, "");
 	const status = gitString(root, [
 		"status",
 		"--short",
