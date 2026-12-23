@@ -81,13 +81,13 @@ Each machine needs Herdr Core, Node.js, and the worker runtime you plan to use t
 
 Profiles set a worker's model, thinking level, prompt and optional message preparation. A Pi profile's prompt briefs the worker's first task rather than its system prompt, as in pi-shepherdr 1.0, so the worker can be given other work later. When pi-shepherdr is installed, its profiles in `~/.pi/agent/shepherdr/profiles/` are used, so both controllers launch the same agent types. Otherwise the bundled copies of its defaults are used: `general` for implementation, `explorer` for read-only discovery, `reviewer` for read-only review.
 
-Claude Code profiles are separate, since pi-shepherdr does not read their fields. The bundled `claude-general`, `claude-explorer` and `claude-reviewer` mirror the Pi set on Claude Opus 5.5 with high effort in auto mode. To change them, put your own profiles in `$XDG_CONFIG_HOME/claude-shepherdr/profiles/` (default `~/.config`), which then replaces the bundled set. Each profile is a folder holding `profile.json`:
+Claude Code profiles are separate, since pi-shepherdr does not read their fields. The bundled `claude-general`, `claude-explorer` and `claude-reviewer` mirror the Pi set on Claude Opus 5.6 with high effort in auto mode. To change them, put your own profiles in `$XDG_CONFIG_HOME/claude-shepherdr/profiles/` (default `~/.config`), which then replaces the bundled set. Each profile is a folder holding `profile.json`:
 
 ```json
 {
 	"description": "General implementation",
-	"model": "claude-opus-5-5",
-	"other_models": ["claude-fable-5-2"],
+	"model": "claude-opus-5-6",
+	"other_models": ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"],
 	"effort": "high",
 	"permission_mode": "auto",
 	"prompt": "prompt.md",
@@ -99,7 +99,7 @@ Claude Code profiles are separate, since pi-shepherdr does not read their fields
 
 Antigravity profiles live in `agy-profiles/` (`agy-general`, `agy-explorer` and `agy-reviewer` on `gemini-4-neon-high` in `auto` mode), overridden by `$XDG_CONFIG_HOME/claude-shepherdr/agy-profiles/` when present. Each `profile.json` takes `description`, `model`, `mode` (`auto`, `accept-edits`, or `plan`), optional `effort`, `other_models`, `prompt` (delivered with the first task, like Pi profiles), `blocking`, `accepts`, `prepare` and `agy_args`.
 
-A worker runs on its profile's `model`. `other_models` lists the models a `spawn` may name instead with its `model` field, which the agent is told to pass only when you explicitly ask for that model; any other name is refused. The worker keeps the profile's effort and other settings, and a reopened worker keeps the model it was spawned with. The bundled Claude profiles offer Claude Fable 5.2 this way, and the bundled Antigravity profiles offer `gemini-4-neon-xhigh`, `gemini-4-carbon-high` and `gemini-4-hydrogen-high`.
+A worker runs on its profile's `model`. `other_models` lists the models a `spawn` may name instead with its `model` field, which the agent is told to pass only when you explicitly ask for that model; any other name is refused. The worker keeps the profile's effort and other settings, and a reopened worker keeps the model it was spawned with. The bundled Claude profiles offer Claude Opus 5.5, Fable 5.2, Sonnet 5.6 and Haiku 5.5 this way, and the bundled Antigravity profiles offer `gemini-4-neon-xhigh`, `gemini-4-carbon-high` and `gemini-4-hydrogen-high`.
 
 ## Sessions and storage
 
