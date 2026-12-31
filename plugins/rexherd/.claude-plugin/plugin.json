@@ -1,0 +1,8 @@
+{
+  "name": "rexherd",
+  "version": "0.1.1",
+  "description": "Deliver Rex worker tasks and reports through Claude Code sessions, during a turn or while idle",
+  "author": {
+    "name": "ramtinJ95"
+  }
+}
