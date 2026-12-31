@@ -14,6 +14,11 @@
       "description": "Spawn, delegate to and monitor Pi, Claude Code and Antigravity agents in Herdr Core terminals, with results pushed back into the session"
     },
     {
+      "name": "rexherd",
+      "source": "./plugins/rexherd",
+      "description": "Deliver Rex worker tasks and reports through Claude Code sessions, during a turn or while idle"
+    },
+    {
       "name": "review-pane",
       "source": "./plugins/review-pane",
       "description": "Review the working diff in Neovim beside Claude Code, or the last response in a pane: annotate lines, ask questions inline and prepare a follow-up prompt"
